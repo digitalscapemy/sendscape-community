@@ -1,0 +1,21 @@
+[eyebrow]Account suspended[/eyebrow]
+<h1>Your Sendscape account is suspended</h1>
+<p>Hi {{user_name|there}},</p>
+<p>Your account has been suspended. Nothing can be sent, and the API keys and SMTP credentials on the account no longer work. You can still sign in to see the reason and submit an appeal.</p>
+
+[callout tone="danger"]<strong>Reason:</strong> {{reason}}[/callout]
+
+<p><strong>Before you appeal:</strong></p>
+<ul>
+{{#if fix_1}}<li>{{fix_1}}</li>{{/if}}
+{{#if fix_2}}<li>{{fix_2}}</li>{{/if}}
+{{#if fix_3}}<li>{{fix_3}}</li>{{/if}}
+{{#if fix_4}}<li>{{fix_4}}</li>{{/if}}
+{{#if fix_5}}<li>{{fix_5}}</li>{{/if}}
+</ul>
+
+{{#if domain_release_on}}[callout tone="warning"]<strong>Your sending domains:</strong> unless you submit an appeal by {{domain_release_on}}, your domains will be disconnected from our sending infrastructure. If the suspension is lifted later, you will need to set them up again with new DNS records.[/callout]{{/if}}
+
+[button url="{{appeal_url}}"]Submit an appeal[/button]
+
+[muted]Suspended at {{restricted_at}}. How suspensions and appeals work: {{policy_url}}[/muted]

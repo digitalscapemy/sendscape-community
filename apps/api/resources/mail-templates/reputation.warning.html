@@ -1,0 +1,13 @@
+[eyebrow]Deliverability warning[/eyebrow]
+<h1>Your {{metric}} rate is climbing</h1>
+<p>Hi {{user_name|there}},</p>
+<p>This is an early warning while there is still time to act.</p>
+
+[stats]
+[row label="Current {{metric}} rate"]{{rate_percent}}%[/row]
+[row label="Review opens at"]{{limit_percent}}%[/row]
+[/stats]
+
+<p>The usual causes are an old list, addresses collected without consent, or a sign-up form with no confirmation step. Removing addresses that already bounced, and sending only to people who asked, brings the rate down quickly.</p>
+
+[button url="{{overview_url}}"]Open your dashboard[/button]

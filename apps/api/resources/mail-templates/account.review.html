@@ -1,0 +1,27 @@
+[eyebrow]Action needed[/eyebrow]
+<h1>Your account is under review</h1>
+<p>Hi {{user_name|there}},</p>
+<p>One of your sending rates went over the limit in our Sending Rules. <strong>Sending has not stopped</strong> - email through the API, the SMTP relay and broadcasts still goes out. Our Trust &amp; Safety team is reviewing the account, and if the rate keeps climbing sending may be paused.</p>
+
+[callout tone="warning"]<strong>What happened:</strong> {{explanation}}<br>{{reason}}[/callout]
+
+{{#if metric_label}}[stats]
+[row label="{{metric_label}}"]{{metric_value}}[/row]
+{{#if metric_limit}}[row label="Limit"]{{metric_limit}}[/row]{{/if}}
+[row label="Review opened"]{{restricted_at}}[/row]
+[/stats]{{/if}}
+
+<p><strong>What to fix now:</strong></p>
+<ul>
+{{#if fix_1}}<li>{{fix_1}}</li>{{/if}}
+{{#if fix_2}}<li>{{fix_2}}</li>{{/if}}
+{{#if fix_3}}<li>{{fix_3}}</li>{{/if}}
+{{#if fix_4}}<li>{{fix_4}}</li>{{/if}}
+{{#if fix_5}}<li>{{fix_5}}</li>{{/if}}
+</ul>
+
+[button url="{{health_url}}"]View your account health[/button]
+
+<p><a href="{{docs_url}}">Read the rule that applies</a> &middot; <a href="{{suppressions_url}}">See your suppressions</a></p>
+
+[muted]The review closes on its own once your rates are back under the limit. How reviews and pauses work: {{policy_url}}[/muted]

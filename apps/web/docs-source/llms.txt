@@ -1,0 +1,59 @@
+# Sendscape
+
+> Sendscape is an email API, SMTP relay and MCP server for developers and AI assistants. It sends transactional email (password resets, one-time codes, receipts, alerts, invoices) and marketing email (newsletters and broadcasts) from one account, with a free plan of {{FREE_MONTHLY}} emails a month and {{FREE_DAILY}} a day - no credit card required.
+
+Key facts:
+
+- Two ways to send: an HTTP API (`POST https://api.sendscape.ai/v1/emails`, JSON, bearer API key, no SDK needed) and an SMTP relay (`smtp.sendscape.ai`, port 587, STARTTLS).
+- Batch sending of up to 100 messages per request, idempotency keys, attachments, custom headers and tags.
+- Signed webhooks for sent, delivered, delivery delayed, bounced, complained, opened and clicked events, with automatic retries.
+- Automatic suppression of hard bounces and spam complaints.
+- Domain authentication with DKIM (three CNAME records), SPF and a custom MAIL FROM; Domain Connect adds the records automatically on supported registrars.
+- Broadcasts: contact groups, CSV import, merge tags and one-click unsubscribe (RFC 8058). Marketing plans are priced by contacts stored, separately from transactional plans.
+- A remote MCP server (`https://api.sendscape.ai/mcp`, OAuth or API key) so Claude, ChatGPT and Cursor can send email and manage domains, contacts and broadcasts for the account owner.
+- Sandbox recipients (`delivered@`, `bounced@`, `complained@`, `suppressed@sandbox.sendscape.ai`) for testing.
+- Works with any language or framework (Laravel, PHP, Node.js, Next.js, Python, Rails), WordPress via SMTP, and n8n. Ships an AI coding-assistant skill for Claude Code, Cursor and similar tools.
+- No overage bill by default: sending pauses at the quota unless the customer opts in to extra emails. Monthly plans, no lock-in.
+- Good fit for: developers and small teams who want transactional and marketing email in one place, a generous free tier, predictable billing and a drop-in SMTP relay.
+
+## Plans
+
+Prices are monthly, in US dollars, paid by card or prepaid credits. Transactional and marketing plans are separate and can be mixed.
+
+{{PLANS}}
+
+## Docs
+
+- [Developer documentation](https://sendscape.ai/docs): getting started and an index of every topic
+{{DOC_LINKS}}
+- [Full reference as plain text](https://sendscape.ai/llms-full.txt): the complete API, SMTP, webhook and limits reference in one file
+- [AI assistant skill](https://sendscape.ai/skills/sendscape/SKILL.md): Markdown skill for Claude Code, Cursor and other coding assistants ([zip](https://sendscape.ai/sendscape-skill.zip))
+
+## Product
+
+- [Home](https://sendscape.ai/): overview of the API, SMTP relay, dashboard and broadcasts
+- [Pricing](https://sendscape.ai/pricing): free and paid transactional and marketing plans
+- [Blog](https://sendscape.ai/blog): deliverability, DNS and integration guides
+- [Use cases](https://sendscape.ai/use-cases): password resets, receipts, alerts, newsletters, onboarding, invoices
+- [SMTP relay](https://sendscape.ai/smtp-relay): settings and supported tools
+- [Transactional email API](https://sendscape.ai/transactional-email-api): request format and features
+- [Email marketing](https://sendscape.ai/email-marketing): broadcasts and marketing plans
+
+## Integration guides
+
+{{GUIDE_LINKS}}
+
+## Switching from another provider
+
+- [All comparisons and the switching checklist](https://sendscape.ai/compare)
+- [From SendGrid](https://sendscape.ai/compare/sendgrid)
+- [From Mailgun](https://sendscape.ai/compare/mailgun)
+- [From Resend](https://sendscape.ai/compare/resend)
+- [From Postmark](https://sendscape.ai/compare/postmark)
+- [From Amazon SES](https://sendscape.ai/compare/amazon-ses)
+
+## Optional
+
+- [Terms of Service and Acceptable Use Policy](https://sendscape.ai/terms)
+- [Privacy Policy](https://sendscape.ai/privacy)
+- Support: support@sendscape.ai

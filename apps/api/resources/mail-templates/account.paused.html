@@ -1,0 +1,27 @@
+[eyebrow]Action needed[/eyebrow]
+<h1>Sending is paused on your account</h1>
+<p>Hi {{user_name|there}},</p>
+<p>We have paused sending on your Sendscape account. Email sent through the API, the SMTP relay or a broadcast will be rejected until the pause is lifted. You can still sign in, see your account health and submit an appeal.</p>
+
+[callout tone="danger"]<strong>Why:</strong> {{explanation}}<br>{{reason}}[/callout]
+
+{{#if metric_label}}[stats]
+[row label="{{metric_label}}"]{{metric_value}}[/row]
+{{#if metric_limit}}[row label="Limit"]{{metric_limit}}[/row]{{/if}}
+[row label="Paused at"]{{restricted_at}}[/row]
+[/stats]{{/if}}
+
+<p><strong>What to fix before you appeal:</strong></p>
+<ul>
+{{#if fix_1}}<li>{{fix_1}}</li>{{/if}}
+{{#if fix_2}}<li>{{fix_2}}</li>{{/if}}
+{{#if fix_3}}<li>{{fix_3}}</li>{{/if}}
+{{#if fix_4}}<li>{{fix_4}}</li>{{/if}}
+{{#if fix_5}}<li>{{fix_5}}</li>{{/if}}
+</ul>
+
+[button url="{{appeal_url}}"]Submit an appeal[/button]
+
+<p><a href="{{health_url}}">View your account health</a> &middot; <a href="{{docs_url}}">Read the rule that applies</a></p>
+
+[muted]Pauses protect your sender reputation and the shared infrastructure every customer sends through. How pauses and appeals work: {{policy_url}}[/muted]

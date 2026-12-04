@@ -1,0 +1,13 @@
+[eyebrow]Usage alert[/eyebrow]
+<h1>You have used 80% of your monthly limit</h1>
+<p>Hi {{user_name|there}},</p>
+<p>You are getting close to this month's sending limit.</p>
+
+[stats]
+[row label="Sent this month"]{{used}}[/row]
+[row label="Monthly limit"]{{limit}}[/row]
+[/stats]
+
+[callout tone="warning"]Sending stops when the limit is reached. If you need more, ask your administrator to raise the limit.[/callout]
+
+[button url="{{usage_url}}"]View usage[/button]

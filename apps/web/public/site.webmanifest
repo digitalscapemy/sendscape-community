@@ -1,0 +1,14 @@
+{
+  "name": "Sendscape",
+  "short_name": "Sendscape",
+  "description": "Email API, SMTP relay and MCP server for developers.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020311",
+  "theme_color": "#020311",
+  "icons": [
+    { "src": "/favicon.png", "type": "image/png", "sizes": "64x64" },
+    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512" }
+  ]
+}

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+>
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="Feature">
+            <directory>tests/Feature</directory>
+        </testsuite>
+        <!-- Cloud edition (sendscape/cloud); absent from Community. -->
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <ini name="memory_limit" value="1G"/>
+        <env name="APP_ENV" value="testing"/>
+        <!-- Instance identity (config/brand.php) pinned to Sendscape Cloud's, so
+             assertions on sandbox addresses and support copy stay literal. -->
+        <env name="SANDBOX_DOMAIN" value="sandbox.sendscape.ai"/>
+        <env name="SANDBOX_FROM" value="onboarding@sendscape.ai"/>
+        <env name="SUPPORT_EMAIL" value="support@sendscape.ai"/>
+        <env name="SMTP_PUBLIC_HOST" value="smtp.sendscape.ai"/>
+        <env name="SALES_INBOX" value="support@sendscape.ai"/>
+        <env name="TRUSTED_HOSTS" value="sendscape.ai,api.sendscape.ai"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="BROADCAST_CONNECTION" value="null"/>
+        <env name="CACHE_STORE" value="array"/>
+        <env name="DB_CONNECTION" value="sqlite"/>
+        <env name="DB_DATABASE" value=":memory:"/>
+        <env name="DB_URL" value=""/>
+        <env name="MAIL_MAILER" value="array"/>
+        <!-- Tests assert the production default, whatever a local .env says. -->
+        <env name="SES_MAIL_FROM_SUBDOMAIN" value="send"/>
+        <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="SESSION_DRIVER" value="array"/>
+        <env name="PULSE_ENABLED" value="false"/>
+        <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- The suite registers in loops; the production per-IP cap would 429
+             them. The limiter itself is asserted in RegistrationAbuseTest,
+             which lowers these back down at runtime. -->
+        <env name="REGISTER_RATE_PER_HOUR" value="10000"/>
+        <env name="REGISTER_RATE_PER_DAY" value="10000"/>
+        <!-- Off for the same reason; SignupDomainGuardTest turns it on. -->
+    </php>
+</phpunit>

@@ -1,0 +1,16 @@
+[eyebrow]Appeal {{reference}}[/eyebrow]
+{{#if approved}}<h1>Your appeal was approved</h1>{{else}}<h1>Your appeal was not approved</h1>{{/if}}
+<p>Hi {{user_name|there}},</p>
+{{#if approved}}<p>We have lifted the restriction on your account and you can send again.</p>{{else}}<p>After reviewing your appeal and your account, we are keeping the restriction in place.</p>{{/if}}
+
+{{#if decision_reason}}[callout]<span style="white-space:pre-wrap;">{{decision_reason}}</span>[/callout]{{/if}}
+
+{{#if probation_limit}}[stats]
+[row label="Daily sending limit"]{{probation_limit}} emails / day[/row]
+[row label="Until"]{{probation_until}}[/row]
+[/stats]
+<p>A lower daily limit applies for a short period while your sending is monitored. It is lifted automatically on the date above.</p>{{/if}}
+
+{{#if approved}}<p>Keep your bounce rate under 4% and complaints under 0.08%. A second breach is reviewed more strictly.</p>{{else}}{{#if can_retry}}<p>You can submit a new appeal after {{retry_after}} once you have made further changes.</p>{{/if}}{{/if}}
+
+[button url="{{appeal_url}}"]View the appeal[/button]

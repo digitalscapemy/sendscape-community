@@ -1,0 +1,18 @@
+# gitleaks: default rules, plus allowlists for known non-secrets.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documentation placeholders and test fixtures"
+paths = [
+  # RSA key generated for the Domain Connect signing tests only; never used
+  # in production (the live key's public half is published in DNS and differs).
+  '''apps/api/tests/Fixtures/domain-connect-test-key\.pem''',
+]
+# Matched against the detected secret value.
+regexes = [
+  # The docs' placeholder for an API key.
+  '''^YOUR_API_KEY$''',
+  # An example idempotency key in the API docs.
+  '''^nightly-2026-09-07$''',
+]
