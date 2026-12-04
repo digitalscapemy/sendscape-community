@@ -29,6 +29,7 @@ class SendLogController extends Controller
             ->when($request->filled('search'), fn ($q) => $q->where('to_address', 'like', '%'.$request->string('search').'%'))
             ->when($request->filled('user_id'), fn ($q) => $q->where('user_id', $request->integer('user_id')))
             ->when($request->filled('domain_id'), fn ($q) => $q->where('domain_id', $request->integer('domain_id')))
+            ->when($request->filled('region'), fn ($q) => $q->inRegion((string) $request->string('region')))
             ->when($request->filled('from'), fn ($q) => $q->where('created_at', '>=', Carbon::parse($request->string('from'))->startOfDay()))
             // Half-open end, same convention as the customer send log.
             ->when($request->filled('to'), fn ($q) => $q->where('created_at', '<', Carbon::parse($request->string('to'))->addDay()->startOfDay()))

@@ -81,6 +81,19 @@ class SendLog extends Model
     }
 
     /**
+     * Sends that went out through $region's SES: the sending domain's region
+     * (fixed at creation; deleted domains still count). A row with no domain
+     * belongs to the default region - the same rule FinanceReport bills by.
+     */
+    public function scopeInRegion($query, string $region)
+    {
+        $domainIds = Domain::withTrashed()->select('id')->where('region', $region);
+
+        return $query->where(fn ($q) => $q->whereIn('domain_id', $domainIds)
+            ->when($region === \App\Support\SesRegions::default(), fn ($qq) => $qq->orWhereNull('domain_id')));
+    }
+
+    /**
      * Filter by tag. Tags are stored as a name => value MAP rather than the
      * [{name, value}] list the API speaks: a map makes this a plain JSON path
      * that compiles the same on SQLite (json_extract) and Postgres (->>),

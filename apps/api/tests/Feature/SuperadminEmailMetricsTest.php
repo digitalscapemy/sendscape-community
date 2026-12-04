@@ -77,6 +77,49 @@ class SuperadminEmailMetricsTest extends TestCase
         $this->assertCount(7, $data['days']);
     }
 
+    public function test_region_filter_and_breakdown(): void
+    {
+        config([
+            'services.ses.region' => 'ap-southeast-1',
+            'ses_regions.regions' => [
+                'ap-southeast-1' => ['label' => 'Singapore', 'flag' => '', 'sns_topic_arn' => null],
+                'us-east-1' => ['label' => 'N. Virginia', 'flag' => '', 'sns_topic_arn' => null],
+            ],
+            'ses_regions.enabled' => ['ap-southeast-1', 'us-east-1'],
+        ]);
+        $admin = $this->admin();
+        $a = User::factory()->create();
+        $sg = $this->domain($a, 'sg.test');
+        $us = $this->domain($a, 'us.test');
+        $us->forceFill(['region' => 'us-east-1'])->save();
+
+        $this->log($a, 'delivered', $sg);
+        $this->log($a, 'delivered');           // no domain row = default region
+        $this->log($a, 'delivered', $us);
+        $this->log($a, 'bounced', $us);
+        $this->log($a, 'rejected', $us);       // never reached SES
+
+        $us_ = $this->getJson('/api/superadmin/email-metrics?range=7&region=us-east-1')->assertOk()->json('data');
+        $this->assertSame(2, $us_['totals']['sent']);
+        $this->assertSame(1, $us_['totals']['failed']);
+
+        $sg_ = $this->getJson('/api/superadmin/email-metrics?range=7&region=ap-southeast-1')->json('data');
+        $this->assertSame(2, $sg_['totals']['sent']);
+
+        $all = $this->getJson('/api/superadmin/email-metrics?range=7')->json('data');
+        $this->assertSame(['ap-southeast-1', 'us-east-1'], array_column($all['regions'], 'id'));
+        $byRegion = collect($all['by_region'])->keyBy('id');
+        $this->assertSame(2, $byRegion['us-east-1']['sent']);
+        $this->assertSame(0.5, $byRegion['us-east-1']['bounce_rate']);
+        $this->assertSame(2, $byRegion['ap-southeast-1']['sent']);
+
+        $this->getJson('/api/superadmin/email-metrics?region=mars-1')->assertStatus(422);
+
+        // Send Log honours the same scope, so a tile click keeps it.
+        $logs = $this->getJson('/api/superadmin/send-logs?region=us-east-1')->assertOk()->json('data');
+        $this->assertCount(3, $logs);
+    }
+
     public function test_user_and_domain_filters(): void
     {
         $this->admin();
