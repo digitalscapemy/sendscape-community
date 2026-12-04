@@ -1,0 +1,16 @@
+[eyebrow]Team invitation[/eyebrow]
+<h1>{{inviter_name}} invited you to {{account_name}}</h1>
+<p>You have been invited to join <strong>{{account_name}}</strong> on Sendscape as a <strong>{{role}}</strong>.</p>
+
+{{#if is_viewer}}[callout]A viewer can see sending activity, domains and deliverability figures. They cannot send, change anything, see the contact list, or touch billing.[/callout]{{/if}}
+
+[button url="{{accept_url}}"]Accept the invitation[/button]
+
+[stats]
+[row label="Invitation for"]{{invite_email}}[/row]
+[row label="Expires"]{{expires_on}}[/row]
+[/stats]
+
+<p>You will need a Sendscape account on that address - you can create one from the link.</p>
+
+[muted]Not expecting this? Ignore it - nothing happens until you accept.[/muted]

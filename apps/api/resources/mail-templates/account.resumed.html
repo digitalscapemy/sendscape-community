@@ -1,0 +1,16 @@
+[eyebrow]Sending restored[/eyebrow]
+<h1>You can send again</h1>
+<p>Hi {{user_name|there}},</p>
+<p>The pause on your Sendscape account has been lifted. Email sent through the API, the SMTP relay and broadcasts is being accepted again from now on.</p>
+
+[callout tone="success"]Sending is <strong>active</strong> on your account.[/callout]
+
+<p>Messages that were rejected while the pause was on were not queued. If your app or SMTP client did not retry them, send them again.</p>
+
+{{#if stopped_broadcasts}}<p><strong>{{stopped_broadcasts}} broadcast(s)</strong> stopped when the pause began and will not continue on their own. Open Broadcasts to see who was already reached and send again to the rest.</p>
+
+[button url="{{broadcasts_url}}"]Review broadcasts[/button]{{else}}[button url="{{overview_url}}"]Open your dashboard[/button]{{/if}}
+
+<p><a href="{{health_url}}">View your account health</a></p>
+
+[muted]Keep your bounce rate under 4% and complaints under 0.08%. A second breach is reviewed more strictly.[/muted]

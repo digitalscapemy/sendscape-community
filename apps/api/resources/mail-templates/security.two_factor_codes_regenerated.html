@@ -1,0 +1,16 @@
+[eyebrow]Security alert[/eyebrow]
+<h1>Your recovery codes were replaced</h1>
+<p>Hi {{user_name|there}},</p>
+<p>Your two-factor recovery codes were replaced. The old ones no longer work.</p>
+
+[stats]
+[row label="When"]{{happened_at}}[/row]
+{{#if ip}}[row label="IP address"]{{ip}}[/row]{{/if}}
+{{#if device}}[row label="Device"]{{device}}[/row]{{/if}}
+[/stats]
+
+<p>If this was you, there is nothing to do. If it was not, change your password now and revoke anything you do not recognise.</p>
+
+[button url="{{profile_url}}"]Review account security[/button]
+
+[muted]Security alerts are always sent and cannot be switched off.[/muted]

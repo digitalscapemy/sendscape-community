@@ -1,0 +1,10 @@
+[eyebrow]Webhooks[/eyebrow]
+<h1>A webhook endpoint was disabled</h1>
+<p>Hi {{user_name|there}},</p>
+<p>We stopped delivering to this endpoint after <strong>{{failures}}</strong> events in a row could not be delivered, even with retries spread over a day each:</p>
+
+[callout tone="warning"]<span style="word-break:break-all;">{{endpoint_url}}</span>[/callout]
+
+<p>Events that arrive while it is off are not queued. Once the endpoint is reachable again, switch it back on - the failure count resets and new events flow immediately.</p>
+
+[button url="{{webhooks_url}}"]Review webhooks[/button]

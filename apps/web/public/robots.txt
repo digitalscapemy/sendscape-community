@@ -1,0 +1,3 @@
+# A self-hosted Sendscape instance is a private dashboard: keep it out of search.
+User-agent: *
+Disallow: /

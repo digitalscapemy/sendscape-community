@@ -1,0 +1,16 @@
+[eyebrow]Security alert[/eyebrow]
+<h1>Someone keeps entering wrong two-factor codes</h1>
+<p>Hi {{user_name|there}},</p>
+<p>Your password was entered correctly, but the two-factor code was wrong many times in a row. To stop guessing, two-factor sign-in on your account is locked for an hour.</p>
+
+[stats]
+[row label="When"]{{happened_at}}[/row]
+{{#if ip}}[row label="IP address"]{{ip}}[/row]{{/if}}
+{{#if device}}[row label="Device"]{{device}}[/row]{{/if}}
+[/stats]
+
+<p>If this was not you, someone knows your password. Change it now - that also signs out every other session.</p>
+
+[button url="{{profile_url}}"]Change your password[/button]
+
+[muted]Security alerts are always sent and cannot be switched off.[/muted]

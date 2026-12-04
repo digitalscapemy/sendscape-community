@@ -1,0 +1,16 @@
+[eyebrow]Security alert[/eyebrow]
+<h1>An API key was revoked</h1>
+<p>Hi {{user_name|there}},</p>
+<p>The API key{{#if label}} named <strong>{{label}}</strong>{{/if}} was revoked. Anything still using it stops sending immediately.</p>
+
+[stats]
+[row label="When"]{{happened_at}}[/row]
+{{#if ip}}[row label="IP address"]{{ip}}[/row]{{/if}}
+{{#if device}}[row label="Device"]{{device}}[/row]{{/if}}
+[/stats]
+
+<p>If this was you, there is nothing to do. If it was not, change your password now and revoke anything you do not recognise.</p>
+
+[button url="{{profile_url}}"]Review account security[/button]
+
+[muted]Security alerts are always sent and cannot be switched off.[/muted]

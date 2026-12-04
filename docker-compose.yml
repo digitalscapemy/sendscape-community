@@ -1,0 +1,112 @@
+# Sendscape Community - single-server install.
+#
+#   cp .env.example .env   # then fill in APP_KEY, URLs and the mail driver
+#   docker compose up -d
+#   docker compose exec api php artisan sendscape:install
+#
+# Dashboard: http://localhost:8080   API: http://localhost:8000
+# Put a TLS reverse proxy (Caddy, Traefik, nginx) in front for production and
+# set APP_URL / FRONTEND_URL to the public https addresses.
+
+x-env: &env
+  DB_CONNECTION: pgsql
+  DB_HOST: db
+  DB_PORT: 5432
+  DB_DATABASE: ${DB_DATABASE:-sendscape}
+  DB_USERNAME: ${DB_USERNAME:-sendscape}
+  DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+  QUEUE_CONNECTION: database
+  CACHE_STORE: database
+  SESSION_DRIVER: database
+
+x-api: &api
+  build:
+    context: ./apps/api
+  image: sendscape-api:local
+  env_file: .env
+  environment:
+    <<: *env
+    SENDSCAPE_ROLE: api
+  depends_on:
+    db:
+      condition: service_healthy
+  restart: unless-stopped
+  volumes:
+    - storage:/var/www/html/storage
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-sendscape}
+      POSTGRES_USER: ${DB_USERNAME:-sendscape}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # The API (php-fpm + nginx on :8080). Runs migrations on boot, so keep a
+  # single replica.
+  api:
+    <<: *api
+    ports:
+      - "${API_PORT:-8000}:8080"
+
+  # Platform email, broadcasts and customer webhooks.
+  worker:
+    <<: *api
+    environment:
+      <<: *env
+      SENDSCAPE_ROLE: worker
+    command: ["php", "artisan", "queue:work", "--queue=default,webhooks", "--sleep=3", "--tries=3", "--timeout=120", "--max-time=3600"]
+
+  # Customer automations, on their own worker so a large enrolment never
+  # delays platform mail.
+  automation-worker:
+    <<: *api
+    environment:
+      <<: *env
+      SENDSCAPE_ROLE: worker
+    command: ["php", "artisan", "queue:work", "--queue=automations", "--sleep=3", "--tries=3", "--timeout=120", "--max-time=3600"]
+
+  # Sends of accounts with superadmin > Users > Fast lane on.
+  fastlane-worker:
+    <<: *api
+    environment:
+      <<: *env
+      SENDSCAPE_ROLE: worker
+    command: ["php", "artisan", "queue:work", "--queue=fastlane", "--sleep=1", "--tries=3", "--timeout=60", "--max-time=3600"]
+
+  # Scheduled jobs (retries, pruning, digests, health checks). One replica.
+  scheduler:
+    <<: *api
+    environment:
+      <<: *env
+      SENDSCAPE_ROLE: worker
+    command: ["php", "artisan", "schedule:work"]
+
+  # Dashboard and docs; proxies /api to the API container.
+  web:
+    build:
+      context: ./apps/web
+      args:
+        VITE_PUBLIC_API_URL: ${APP_URL:-http://localhost:8000}
+        VITE_SITE_URL: ${FRONTEND_URL:-http://localhost:8080}
+        VITE_SMTP_HOST: ${SMTP_PUBLIC_HOST:-localhost}
+    image: sendscape-web:local
+    environment:
+      BACKEND_URL: http://api:8080
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  db:
+  storage:

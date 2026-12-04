@@ -1,0 +1,12 @@
+[eyebrow]Domain verification[/eyebrow]
+<h1>We could not verify {{domain}}</h1>
+<p>Hi {{user_name|there}},</p>
+<p>The DKIM records for <strong>{{domain}}</strong> did not resolve, so sending from this domain is not enabled yet.</p>
+
+[callout tone="warning"]This is almost always a record that was not saved, was saved under the wrong name, or was proxied instead of set to <strong>DNS only</strong>.[/callout]
+
+<p>Open the domain to see the exact records to add, then check again - verification usually completes within minutes of the records going live.</p>
+
+{{#if delete_on}}<p>Unverified domains are removed automatically. If <strong>{{domain}}</strong> is not verified by <strong>{{delete_on}}</strong>, we will remove it from your account.</p>{{/if}}
+
+[button url="{{domain_url}}"]Fix DNS records[/button]

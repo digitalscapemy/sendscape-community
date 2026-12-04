@@ -1,0 +1,18 @@
+[eyebrow]Monthly summary[/eyebrow]
+<h1>Your sending, {{period_label}}</h1>
+<p>Hi {{user_name|there}}, here is how the last billing month went.</p>
+
+[stats]
+[row label="Emails sent"]{{sent}}[/row]
+[row label="Delivered"]{{delivered}} &middot; {{delivery_rate}}[/row]
+[row label="Bounced"]{{bounced}} &middot; {{bounce_rate}}[/row]
+[row label="Complaints"]{{complained}} &middot; {{complaint_rate}}[/row]
+{{#if top_domain}}[row label="Busiest domain"]{{top_domain}}[/row]{{/if}}
+[row label="Monthly quota used"]{{quota_used}} / {{quota_limit}}[/row]
+[/stats]
+
+{{#if high_rates}}[callout tone="warning"]Your bounce or complaint rate is higher than we like to see. Sending pauses automatically at 5% bounces or 0.1% complaints, so it is worth cleaning the list now.[/callout]{{/if}}
+
+[button url="{{overview_url}}"]Open your dashboard[/button]
+
+[muted]You can turn this monthly summary off in Settings.[/muted]

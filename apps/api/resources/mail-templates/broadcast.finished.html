@@ -1,0 +1,13 @@
+[eyebrow]Broadcast sent[/eyebrow]
+<h1>Your broadcast has finished sending</h1>
+<p>Hi {{user_name|there}},</p>
+<p><strong>{{broadcast_subject}}</strong> has gone out.</p>
+
+[stats]
+[row label="Sent"]{{sent}}[/row]
+{{#if has_failures}}[row label="Failed"]{{failed}}[/row]{{/if}}
+[/stats]
+
+<p>Delivery, bounce and complaint results arrive over the next few minutes as recipient servers respond.</p>
+
+[button url="{{broadcast_url}}"]View results[/button]

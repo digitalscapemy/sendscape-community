@@ -1,0 +1,1123 @@
+@import 'tailwindcss';
+/* Self-hosted variable fonts (bundled into /assets/ by Vite): no render-blocking
+   third-party stylesheet, and no visitor IP sent to Google on every page. */
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/inter-tight';
+@import '@fontsource-variable/jetbrains-mono';
+
+/*
+  Sendscape design system — developer-minimal, indigo accent.
+  Dark + light from day one. Components NEVER hardcode a color; they reference
+  these semantic tokens, and light/dark only swap the variable values.
+*/
+
+@theme {
+  --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Geist Mono', monospace;
+  /* Display face for marketing headings only (landing + /pricing). Tailwind v4
+     derives the `font-display` utility from the --font-* namespace on its own. */
+  --font-display: 'Inter Tight Variable', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Semantic tokens — LIGHT (default) */
+:root {
+  --bg: #ffffff;
+  /* App canvas: the page behind dashboard cards. A cool off-white so white
+     cards (--surface-glass) read as raised panels instead of blending in.
+     --bg stays white because inputs and code blocks paint with it. */
+  --canvas: #f3f4f8;
+  --surface: #f7f7f9;
+  --surface-2: #efeff2;
+  --border: #e5e5ea;
+  --text: #0a0a0a;
+  --muted: #6b7280;
+  --accent: #6366f1;
+  --accent-fg: #ffffff;
+  --accent-soft: #eef2ff;
+  /* Deeper accent steps. Nothing in the dashboard consumes these yet - they
+     exist so the landing layer below can override them like any other token. */
+  --accent-strong: #4f46e5;
+  --accent-deep: #4338ca;
+  /* Solid button fill that carries white text. Dashboard = --accent-strong;
+     the landing layer overrides it with the indigo fill. */
+  --accent-fill: var(--accent-strong);
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --success: #16a34a;
+  --success-soft: #f0fdf4;
+  --warning: #d97706;
+  --warning-soft: #fffbeb;
+
+  /* Glass + glow layer (light = soft elevation, not neon) */
+  --surface-glass: #ffffff;
+  --border-glass: rgba(10, 10, 18, 0.08);
+  --glow-accent: 0 8px 24px rgba(99, 102, 241, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --glow-accent-sm: 0 2px 8px rgba(99, 102, 241, 0.15);
+  --gradient-accent: linear-gradient(135deg, #818cf8, #6366f1);
+
+  /* Chart series - contrast-validated per theme; strokes must stay these exact
+     values (any "brightening" for neon goes in decorative glow layers instead) */
+  --chart-accepted: #6366f1;
+  --chart-delivered: #15803d;
+  --chart-bounced: #ca8a04;
+  --chart-complained: #dc2626;
+  --chart-failed: #64748b;
+  --chart-grid: rgba(10, 10, 18, 0.06);
+
+  /* Graph-paper backdrop lines (public pages). Accent-tinted at ~8% like
+     9router's landing-grid - a brand tint reads softer than neutral gray. */
+  --grid-line: color-mix(in srgb, var(--accent) 8%, transparent);
+
+  color-scheme: light;
+}
+
+/* Semantic tokens — DARK */
+[data-theme='dark'] {
+  /* Deep-space navy family, anchored to the sidebar artwork's sky color
+     (--sidebar-art-bg) so the whole dark theme reads as one surface. */
+  --bg: #020311;
+  --canvas: var(--bg);
+  --surface: #0b0c1d;
+  --surface-2: #14162b;
+  --border: #1e2138;
+  --text: #fafafa;
+  --muted: #9ca3af;
+  --accent: #818cf8;
+  --accent-fg: #020311;
+  --accent-soft: #1e1b3a;
+  --accent-strong: #6366f1;
+  --accent-deep: #4f46e5;
+  --accent-fill: var(--accent-strong);
+  --danger: #f87171;
+  --danger-soft: #2a1414;
+  --success: #4ade80;
+  --success-soft: #0f2417;
+  --warning: #fbbf24;
+  --warning-soft: #2a1f0a;
+
+  /* Glass + shadow layer (dark = a plain neutral shadow, no coloured halo) */
+  --surface-glass: rgba(11, 12, 29, 0.6);
+  --border-glass: rgba(255, 255, 255, 0.08);
+  --glow-accent: 0 1px 2px rgb(0 0 0 / 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --glow-accent-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --gradient-accent: linear-gradient(135deg, #a5b4fc, #818cf8);
+
+  --chart-accepted: #6d6af8;
+  --chart-delivered: #15803d;
+  --chart-bounced: #b8860b;
+  --chart-complained: #dc2626;
+  --chart-failed: #94a3b8;
+  --chart-grid: rgba(255, 255, 255, 0.06);
+
+  /* Graph-paper backdrop lines (public pages) - see light block. Slightly
+     weaker than light: lines pop more against the near-black bg. */
+  --grid-line: color-mix(in srgb, var(--accent) 4%, transparent);
+
+  color-scheme: dark;
+}
+
+/* Landing-only theme layer.
+   The marketing pages (/, /pricing, /use-cases, /affiliate) are dark-only:
+   the same navy base and indigo accent as the dashboard dark theme. The
+   dashboard and /user keep their light+dark toggle; /docs and /login reuse
+   this layer. This is a *subtree* override - nothing here can reach outside the
+   element carrying .landing-theme, so no dashboard surface can be restyled by
+   accident. Specificity (0,2,0) intentionally beats [data-theme='dark']
+   (0,1,0), so this block stays correct even if index.css is reordered later. */
+.landing-theme[data-theme='dark'] {
+  --bg: #020311;
+  --surface: #0b0c1d;
+  --surface-2: #14162b;
+  --border: #1e2138;
+  --text: #fafafa;
+  --muted: #9ca3af;
+
+  /* Accent family. --accent is the TEXT/ICON indigo (7.5:1 on --bg);
+     --accent-strong / --accent-deep are FILL colors that carry white text. */
+  --accent: #818cf8;
+  --accent-fg: #ffffff;
+  --accent-soft: #1e1b3a;
+  --accent-strong: #6366f1;
+  --accent-deep: #4338ca;
+  --accent-fill: #4f46e5;
+
+  --gradient-accent: linear-gradient(135deg, #4f46e5, #4338ca);
+
+  --surface-glass: #0b0c1d;
+  --border-glass: rgba(129, 140, 248, 0.14);
+  --glow-accent: none;
+  --glow-accent-sm: none;
+  --grid-line: transparent;
+
+  /* Hairline figures (@lucasmarkes/hairline). Plates are filled with
+     --hairline-plate, so every frame sets it to the colour it paints. */
+  --hairline-plate: #020311;
+  --hairline-hi: #ffffff;
+  --hairline-edge: #a5b4fc;
+  --hairline-mid: #4f529a;
+  --hairline-lo: #23264d;
+  --hairline-stroke: 1;
+
+  color-scheme: dark;
+}
+
+/* Expose tokens to Tailwind utilities (bg-bg, text-text, border-border, ...) */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-deep: var(--accent-deep);
+  --color-accent-fill: var(--accent-fill);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-surface-glass: var(--surface-glass);
+  --color-border-glass: var(--border-glass);
+  --color-chart-accepted: var(--chart-accepted);
+  --color-chart-delivered: var(--chart-delivered);
+  --color-chart-bounced: var(--chart-bounced);
+  --color-chart-complained: var(--chart-complained);
+  --color-chart-failed: var(--chart-failed);
+  --shadow-glow: var(--glow-accent);
+  --shadow-glow-sm: var(--glow-accent-sm);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The marketing pages are dark-only while the rest of the app may be light.
+   <body> owns the canvas color the browser paints during overscroll/rubber-band
+   and <html> owns the scrollbar chrome, so both have to follow the landing
+   subtree - otherwise a light-theme visitor sees a white band above the nav and
+   below the footer. :has() does this with no JS, which means it is already
+   correct on the first painted frame of the prerendered dist/home.html; a
+   useEffect-driven attribute would flash white first.
+   The value is a literal, not var(--bg): .landing-theme is a DESCENDANT of
+   body, so body's own --bg still resolves to the light value. Keep it in sync
+   with --bg in .landing-theme[data-theme='dark']. */
+html:has(.landing-theme) {
+  color-scheme: dark;
+  /* Clears the sticky nav for #features and friends - one rule instead of a
+     scroll-mt-* on every section. */
+  scroll-padding-top: 5rem;
+}
+body:has(.landing-theme) {
+  background-color: #020311;
+}
+
+/* Restrained theme transition */
+*,
+*::before,
+*::after {
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Tailwind 4 preflight gives buttons the default arrow cursor; restore the
+   pointer for every enabled button and button-role element app-wide. */
+button:not(:disabled),
+[role='button']:not(:disabled) {
+  cursor: pointer;
+}
+
+/* Skeletons render as static blocks for users who prefer reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse {
+    animation: none;
+  }
+  /* Landing decoration. Framer Motion is handled separately via
+     useReducedMotion() in the FadeIn helper. */
+  .landing-theme *,
+  .landing-theme *::before,
+  .landing-theme *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Swipeable strips (e.g. CodeBlock tabs) scroll without showing a scrollbar. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Inner scroll panes (e.g. the Email Logs table): a thin thumb in the theme's
+   muted tone on a clear track, a touch stronger while the pane is hovered.
+   --scrollbar-inset-top pushes the track down below a sticky header, so the
+   bar starts under it rather than beside it.
+   The ::-webkit rules carry Chromium and Safari: only they can inset the
+   track, and Chromium 121+ ignores them once the standard scrollbar-* props
+   are set, so those are kept for browsers without ::-webkit-scrollbar
+   (Firefox, whose bar then runs the full height). */
+@utility thin-scrollbar {
+  @supports not selector(::-webkit-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted) 30%, transparent) transparent;
+    &:hover {
+      scrollbar-color: color-mix(in oklab, var(--muted) 55%, transparent) transparent;
+    }
+  }
+  &::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+    margin-top: var(--scrollbar-inset-top, 0px);
+  }
+  &::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: color-mix(in oklab, var(--muted) 30%, transparent);
+  }
+  &:hover::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--muted) 55%, transparent);
+  }
+}
+
+/* Plain dark backdrop for the auth pages (AuthLayout). */
+.auth-space {
+  background: #020311;
+}
+/* Auth backdrop: the hero's indigo as a straight top-to-bottom fade. A radial
+   glow on a near-black page breaks into visible rings (8-bit colour banding),
+   which read as an oval; a linear fade has no shape, and a faint noise layer
+   dithers away any remaining bands. */
+.auth-glow {
+  background: linear-gradient(
+    180deg,
+    rgb(55 48 163 / 0.24) 0%,
+    rgb(55 48 163 / 0.16) 20%,
+    rgb(49 46 129 / 0.09) 42%,
+    rgb(49 46 129 / 0.04) 62%,
+    transparent 85%
+  );
+}
+.auth-glow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+  opacity: 0.05;
+  mix-blend-mode: overlay;
+}
+/* The landing tokens make --accent a light TEXT indigo with white --accent-fg,
+   which turns ui.jsx's primary Button (bg-accent text-accent-fg) pale and
+   low-contrast. Give it the landing's solid indigo fill instead. */
+.auth-space .bg-accent.text-accent-fg {
+  background-color: var(--accent-fill);
+  color: #ffffff;
+}
+/* Taller, softer controls than the dashboard's h-10 / rounded-lg. Unlayered,
+   so these beat the Tailwind utilities on the same elements. padding-left
+   only: PasswordInput reserves its right gutter with pr-10. */
+.auth-space input:not([type='checkbox']):not([type='radio']) {
+  /* Translucent so the glass card shows through the fields too. */
+  background-color: rgba(2, 3, 17, 0.35);
+  border-color: rgba(129, 140, 248, 0.28);
+  height: 3rem;
+  border-radius: 0.875rem;
+  padding-left: 1rem;
+  font-size: 0.9375rem;
+}
+/* The verify-email code box: taller with big centred digits. Same selector
+   weight as the rule above plus a class, so it wins. The extra left padding
+   offsets the trailing letter-spacing so the digits sit truly centred. */
+.auth-space input.otp-input:not([type='checkbox']):not([type='radio']) {
+  height: 3.75rem;
+  font-size: 1.5rem;
+  padding-left: calc(1rem + 0.5em);
+  padding-right: 1rem;
+}
+.auth-space form button[type='submit'] {
+  height: 3rem;
+  border-radius: 0.875rem;
+  font-size: 0.9375rem;
+}
+.auth-space label.block {
+  margin-bottom: 0.5rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.auth-space input[type='checkbox'] {
+  height: 1.0625rem;
+  width: 1.0625rem;
+}
+
+/* Graph-paper grid backdrop for public/marketing pages (not the dashboard).
+   Sits on the same element as bg-bg - the background-color paints under it. */
+.grid-paper {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Landing CTA fill and the accented display word (.text-gradient keeps its
+   name for its consumers but is a solid accent colour now).
+   Deliberately plain classes, not @utility: Tailwind v4 owns the bg-gradient-*
+   / bg-linear-* namespace and a custom utility there risks colliding with its
+   deprecated-alias machinery. Being after @import 'tailwindcss', these still
+   win over utilities. */
+.cta-gradient {
+  background-image: var(--gradient-accent);
+  color: var(--accent-fg);
+}
+.text-gradient {
+  color: var(--accent);
+}
+
+
+/* The sidebar is a permanently dark branded panel (both themes) painted with
+   the EXACT sky color sampled from public/sidebar-space.webp - sidebar and
+   artwork are one surface, so no seam can exist. Re-sample if the image
+   changes. */
+:root {
+  --sidebar-art-bg: #020311;
+}
+.sidebar-panel {
+  background: var(--sidebar-art-bg);
+}
+
+.sidebar-space {
+  /* Bottom-anchored, user's optimized full scene: 516px shows the entire
+     image at sidebar width (288 * 2752 / 1536) with no horizontal crop; the
+     planet body runs to the bottom edge behind the (glass) widgets. */
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 516px;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* Generated artwork (public/sidebar-space.webp) - deliberately no CSS
+   fallback drawing; while loading only the flat panel color shows. */
+.sidebar-space img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* Right-anchored: when cover crops horizontally, it eats into the planet
+     on the left (harmless - it bleeds off-edge) and never clips the plane. */
+  object-position: right bottom;
+  user-select: none;
+  /* Short top fade: this asset's sky is flat (matches --sidebar-art-bg), so
+     only a small safety fade is needed - and the plane near the image top
+     must stay at full brightness. */
+  mask-image: linear-gradient(to top, black 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to top, black 88%, transparent 100%);
+}
+
+/* TipTap broadcast editor content. Preflight strips list/heading styles, so
+   the editable area restores the basics; colors come from tokens so the
+   editor follows dark/light like everything else. */
+.broadcast-editor .ProseMirror {
+  min-height: 240px;
+  outline: none;
+  color: var(--text);
+  font-size: 0.9375rem;
+  line-height: 1.65;
+}
+.broadcast-editor .ProseMirror p {
+  margin: 0.5rem 0;
+}
+.broadcast-editor .ProseMirror h2 {
+  margin: 1rem 0 0.5rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+.broadcast-editor .ProseMirror ul {
+  list-style: disc;
+  padding-left: 1.5rem;
+  margin: 0.5rem 0;
+}
+.broadcast-editor .ProseMirror ol {
+  list-style: decimal;
+  padding-left: 1.5rem;
+  margin: 0.5rem 0;
+}
+.broadcast-editor .ProseMirror a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.broadcast-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- landing kit
+   Resend-style building blocks for the marketing pages. Plain classes for the
+   same reason as .text-gradient above. */
+
+/* A panel: navy fill, hairline border, and a brighter edge along the
+   top that fades out at both ends. */
+.lp-card {
+  position: relative;
+  border: 1px solid var(--border-glass);
+  border-radius: 1.25rem;
+  background: var(--surface);
+  --hairline-plate: var(--surface);
+}
+.lp-card::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 15%;
+  right: 15%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(165, 180, 252, 0.45), transparent);
+  pointer-events: none;
+}
+
+/* The solid plate a hairline figure sits on, coloured to match whatever it is
+   placed on (via --hairline-plate set by the parent). */
+.hairline-frame {
+  background-color: var(--hairline-plate);
+}
+
+/* Email figures in the hairline style (components/landing/MailFigures.jsx).
+   Same colours as the library: silhouettes in --hairline-edge, detail in
+   --hairline-mid, the moving part in --hairline-hi, plates filled with
+   --hairline-plate. A part wrapped in .mf-a runs one looping keyframe whose
+   0% is its rest pose; it runs while the figure plays or its frame is
+   hovered. --mf-offset (set on the frame) shifts a whole figure's loop, so a
+   row of figures can hand the motion along. */
+.mf {
+  --mf-dur: 4.8s;
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  fill: none;
+  stroke: var(--hairline-edge);
+}
+.mf :is(path, line, polyline, polygon, circle, ellipse, rect) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: var(--hairline-stroke, 1);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mf .f {
+  fill: var(--hairline-plate);
+}
+.mf .m {
+  stroke: var(--hairline-mid);
+}
+.mf .hi {
+  stroke: var(--hairline-hi);
+}
+.mf .dot {
+  fill: var(--hairline-hi);
+  stroke: none;
+}
+.mf text,
+.mf text:is(.hi, .m) {
+  fill: var(--hairline-edge);
+  stroke: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+}
+.mf text.hi {
+  fill: var(--hairline-hi);
+}
+.mf text.m {
+  fill: var(--hairline-mid);
+}
+.mf-a {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  stroke-dasharray: none;
+  animation: var(--k) var(--du, var(--mf-dur)) cubic-bezier(0.65, 0, 0.35, 1) infinite both;
+  animation-delay: calc(var(--mf-offset, 0s) + var(--dl, 0s));
+  animation-play-state: paused;
+}
+.mf-c {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.mf[data-play] .mf-a,
+.hairline-frame:hover .mf-a {
+  animation-play-state: running;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mf .mf-a {
+    animation: none;
+  }
+}
+@keyframes mf-move {
+  0%, 18% { transform: none; }
+  42%, 68% { transform: translate(var(--tx), var(--ty)) rotate(var(--r, 0deg)); }
+  92%, 100% { transform: none; }
+}
+@keyframes mf-pass {
+  0%, 15% { transform: none; opacity: 1; }
+  40% { transform: translate(var(--tx), var(--ty)); opacity: 0; }
+  41% { transform: translate(var(--fx), var(--fy)); opacity: 0; }
+  68%, 100% { transform: none; opacity: 1; }
+}
+@keyframes mf-run {
+  0% { transform: translate(var(--fx), var(--fy)); opacity: 0; }
+  15%, 85% { opacity: 1; }
+  100% { transform: translate(var(--tx), var(--ty)); opacity: 0; }
+}
+@keyframes mf-draw {
+  0%, 62% { stroke-dasharray: 1; stroke-dashoffset: 0; }
+  72%, 82% { stroke-dasharray: 1; stroke-dashoffset: 1; }
+  100% { stroke-dasharray: 1; stroke-dashoffset: 0; }
+}
+@keyframes mf-pop {
+  0%, 60% { opacity: 1; }
+  68%, 80% { opacity: 0; }
+  90%, 100% { opacity: 1; }
+}
+@keyframes mf-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+@keyframes mf-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+@keyframes mf-swing {
+  0%, 10% { transform: rotate(0deg); }
+  35% { transform: rotate(-55deg); }
+  55% { transform: rotate(25deg); }
+  72% { transform: rotate(-8deg); }
+  85%, 100% { transform: rotate(0deg); }
+}
+
+/* Sidebar nav icons (components/NavIcons.jsx): flat solid glyphs filled
+   with currentColor, so they follow the label (muted at rest, full text on
+   hover) and turn accent on the current route. --ni-plate is the row's own
+   background (rest / hover / active pill): .k paints a ring of it under a
+   front shape so it separates from what it overlaps, .c and .p cut lines and
+   dots into a solid shape. A part wrapped in .ni-mv loops to its pose
+   (--tx, --ty, --r, --sx, --sy around --o) while the NavLink (.group) is
+   hovered or current. */
+.ni-icon {
+  --ni-plate: var(--sidebar-art-bg);
+  flex-shrink: 0;
+  overflow: visible;
+  transition: color 0.2s ease;
+}
+.ni-icon .k {
+  stroke: var(--ni-plate);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.ni-icon .c,
+.ni-icon .s {
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ni-icon .c {
+  stroke: var(--ni-plate);
+}
+.ni-icon .s {
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.ni-icon .p {
+  fill: var(--ni-plate);
+}
+.ni-icon .k,
+.ni-icon .c,
+.ni-icon .p {
+  transition: stroke 0.15s ease, fill 0.15s ease;
+}
+.ni-mv {
+  transform-box: view-box;
+  transform-origin: var(--o, 12px 12px);
+  transition: transform var(--dur, 500ms) cubic-bezier(0.22, 1, 0.36, 1) var(--d, 0ms);
+}
+.ni-wave {
+  transform-box: view-box;
+  transform-origin: 14px 12px;
+}
+.ni-mer {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scaleX(0.42);
+}
+.ni-mer-2 {
+  opacity: 0;
+}
+
+.group:hover > div > .ni-icon {
+  --ni-plate: var(--surface-2);
+}
+.group[aria-current='page'] .ni-icon {
+  --ni-plate: var(--accent-soft);
+  color: var(--accent);
+}
+/* While hovered, and on the current route, the moving part keeps going: it
+   swings rest -> pose -> rest on a loop (the gear spins instead). */
+.group:hover .ni-mv,
+.group[aria-current='page'] .ni-mv {
+  animation: ni-loop calc(var(--dur, 500ms) * 3) cubic-bezier(0.45, 0, 0.55, 1) var(--d, 0ms) infinite;
+}
+.group:hover .ni-spin,
+.group[aria-current='page'] .ni-spin {
+  animation: ni-spin 2.4s linear infinite;
+}
+.group:hover .ni-wave,
+.group[aria-current='page'] .ni-wave {
+  animation: ni-wave 1.4s ease-out infinite;
+}
+.group:hover .ni-wave-2,
+.group[aria-current='page'] .ni-wave-2 {
+  animation-delay: 0.25s;
+}
+.group:hover .ni-mer,
+.group[aria-current='page'] .ni-mer {
+  opacity: 1;
+  animation: ni-mer 1.4s ease-in-out infinite alternate;
+}
+.group:hover .ni-mer-2,
+.group[aria-current='page'] .ni-mer-2 {
+  animation-delay: -0.7s;
+}
+.group:hover .ni-draw,
+.group[aria-current='page'] .ni-draw {
+  stroke-dasharray: 1;
+  animation: ni-draw 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+@keyframes ni-loop {
+  0%,
+  100% {
+    transform: none;
+  }
+  45%,
+  60% {
+    transform: translate(var(--tx, 0px), var(--ty, 0px)) rotate(var(--r, 0deg)) scale(var(--sx, 1), var(--sy, 1));
+  }
+}
+@keyframes ni-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ni-wave {
+  0% {
+    transform: translateX(-2px);
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(2px);
+    opacity: 0;
+  }
+}
+@keyframes ni-mer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(-1);
+  }
+}
+@keyframes ni-draw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  45%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ni-icon,
+  .ni-icon * {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+/* Fades a mock out toward the bottom, so it reads as a glimpse of a bigger
+   screen rather than a cropped one. */
+.lp-fade-b {
+  -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent);
+  mask-image: linear-gradient(180deg, #000 55%, transparent);
+}
+.lp-fade-r {
+  -webkit-mask-image: linear-gradient(90deg, #000 70%, transparent);
+  mask-image: linear-gradient(90deg, #000 70%, transparent);
+}
+
+/* Hero.jsx <Meteors> still renders .lp-meteor spans; the decorative
+   shooting stars are retired, so they stay hidden. */
+.lp-meteor {
+  display: none;
+}
+/* Hero.jsx sets data-idle while the hero is off screen, so nothing in it
+   keeps animating (and keeping the GPU awake) behind the rest of the page. */
+[data-idle] .lp-pipe-run {
+  animation-play-state: paused;
+}
+
+/* Primary landing button: solid indigo, the one saturated thing on the page. */
+.lp-btn-primary {
+  background: var(--accent-fill);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.lp-btn-primary:hover {
+  background: #4338ca;
+}
+/* Secondary: dark pill with a lit top edge.
+   The gradient is a background-IMAGE over a solid background-COLOR, and hover
+   only drops the image. Never use the `background` shorthand here: it resets
+   background-color to transparent, and transition-colors then fades that in
+   from transparent on hover - the hero art flashed through the button. */
+.lp-btn-dark {
+  background-color: #1d1538;
+  background-image: linear-gradient(180deg, #1d1538, #140e28);
+  color: var(--text);
+  border: 1px solid var(--border-glass);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.lp-btn-dark:hover {
+  background-image: none;
+}
+
+/* The hero's space artwork (public/hero-space.webp). It starts under the
+   sticky nav (pulled up by the nav's height, which the hero section lets
+   overflow upward) and fades into the page at the bottom. A dark pool behind
+   the headline and a light top veil keep the copy clear of the brightest
+   nebula; the horizon glow is left to sit behind the buttons. */
+.lp-hero-bg {
+  position: absolute;
+  inset: -4.5rem 0 auto 0;
+  height: 60rem;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 40% 30% at 50% 32%, rgba(2, 3, 17, 0.62), transparent 72%),
+    linear-gradient(to bottom, rgba(2, 3, 17, 0.35), transparent 22%, transparent 58%, #020311 96%),
+    url('/hero-space.webp') 50% 0 / cover no-repeat;
+}
+/* Phones get their own portrait cut of the same scene
+   (public/hero-space-mobile.webp, 950x1655): nebula above, Earth below, like
+   the desktop. It spans the full width (174.2vw keeps its 950:1655 ratio), so
+   nothing is cropped and at 3x it is barely upscaled. --hero-shift slides it
+   so the horizon (74% down the image) lands just behind the first button: the
+   copy is taller on narrow screens, so the image sits lower there (+5rem at
+   375px) and higher on wide ones (-5rem at 430px). Above and below it the
+   page colour fades in. */
+@media (max-width: 640px) {
+  .lp-hero-bg {
+    --hero-shift: clamp(-8rem, calc(74.25rem - 295.5vw), 6rem);
+    --hero-art-h: 174.2vw;
+    height: max(60rem, calc(var(--hero-shift) + var(--hero-art-h)));
+    background:
+      radial-gradient(ellipse 70% 26% at 50% 30%, rgba(2, 3, 17, 0.55), transparent 75%),
+      linear-gradient(
+        to bottom,
+        #020311 max(0px, var(--hero-shift)),
+        transparent calc(max(0px, var(--hero-shift)) + 5rem),
+        transparent calc(var(--hero-shift) + var(--hero-art-h) - 14rem),
+        #020311 calc(var(--hero-shift) + var(--hero-art-h) - 0.5rem)
+      ),
+      url('/hero-space-mobile.webp') 50% var(--hero-shift) / 100% auto no-repeat;
+  }
+}
+
+/* The hero paragraph sits on the brightest stretch of the artwork. A tight
+   dark shadow cuts each glyph out of the stars, a wide soft one pools behind
+   the whole line, and the colour is a touch lighter than --muted. */
+.lp-hero-sub {
+  color: rgba(237, 233, 254, 0.86);
+  text-shadow:
+    0 1px 2px rgba(2, 3, 17, 0.95),
+    0 0 10px rgba(2, 3, 17, 0.9),
+    0 0 28px rgba(2, 3, 17, 0.8);
+}
+
+
+/* The hero pipeline: a dashed rail with a indigo dot travelling along it.
+   Horizontal from md up, vertical below. The reduced-motion block above
+   freezes the pulse in place. */
+.lp-pipe {
+  position: absolute;
+  background-image: linear-gradient(90deg, var(--border) 50%, transparent 0);
+  background-size: 10px 1px;
+  background-repeat: repeat-x;
+  height: 1px;
+}
+/* From md up the rail runs through the middle of the cards. A card is a 5:4
+   box, a quarter of the row less the three 1rem gaps, capped at 12rem; the
+   row is a size container (Pipeline.jsx), so 100cqw is its width. */
+@media (min-width: 768px) {
+  .lp-pipe {
+    top: calc(min(12rem, (100cqw - 3rem) / 4) * 0.4 + 1px);
+  }
+}
+/* The pulse rides a track one dot shorter than the rail, and the track is
+   what moves: translating it by 100% of its own length carries the dot end to
+   end on the compositor alone - no per-frame layout or glow repaint, which
+   animating left/top would cost. */
+.lp-pipe-run {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(100% - 7px);
+  height: 100%;
+  animation: lp-pipe-x 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.lp-pipe-dot {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #a5b4fc;
+}
+@keyframes lp-pipe-x {
+  0% { transform: translateX(0); opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+@media (max-width: 767px) {
+  .lp-pipe {
+    background-image: linear-gradient(180deg, var(--border) 50%, transparent 0);
+    background-size: 1px 10px;
+    background-repeat: repeat-y;
+    width: 1px;
+    height: auto;
+  }
+  .lp-pipe-run {
+    width: 100%;
+    height: calc(100% - 7px);
+    animation-name: lp-pipe-y;
+  }
+  .lp-pipe-dot {
+    top: 0;
+    left: -3px;
+  }
+  @keyframes lp-pipe-y {
+    0% { transform: translateY(0); opacity: 0; }
+    10% { opacity: 1; }
+    90% { opacity: 1; }
+    100% { transform: translateY(100%); opacity: 0; }
+  }
+}
+
+/* ---------------------------------------------------------- volume dial
+   The pricing slider (components/VolumeDial.jsx). A native range input over
+   step indices with a TRANSPARENT track: .volume-track (a div under it) draws
+   a thin line and the accent fill up to the thumb centre (--fill, set inline),
+   so only the plain white thumb paints over it. Works on the dashboard themes
+   and the landing theme alike - only tokens. */
+.volume-track {
+  --fill: 0%;
+  background:
+    linear-gradient(90deg, var(--accent), var(--accent-strong)) 0 0 / var(--fill) 100% no-repeat,
+    var(--border);
+  transition: background-size 0.15s ease;
+}
+.volume-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.volume-range:focus {
+  outline: none;
+}
+.volume-range::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
+}
+.volume-range::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+.volume-range::-moz-range-progress {
+  background: transparent;
+}
+.volume-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: 999px;
+  border: 0;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.12), 0 1px 4px rgb(0 0 0 / 0.35);
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+.volume-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 0;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.12), 0 1px 4px rgb(0 0 0 / 0.35);
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+.volume-range:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent), 0 1px 4px rgb(0 0 0 / 0.35);
+}
+.volume-range:hover::-moz-range-thumb {
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent), 0 1px 4px rgb(0 0 0 / 0.35);
+}
+.volume-range:focus-visible::-webkit-slider-thumb,
+.volume-range:active::-webkit-slider-thumb {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 32%, transparent), 0 1px 4px rgb(0 0 0 / 0.35);
+}
+.volume-range:focus-visible::-moz-range-thumb,
+.volume-range:active::-moz-range-thumb {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 32%, transparent), 0 1px 4px rgb(0 0 0 / 0.35);
+}
+@media (prefers-reduced-motion: reduce) {
+  .volume-track,
+  .volume-range::-webkit-slider-thumb,
+  .volume-range::-moz-range-thumb {
+    transition: none;
+  }
+}
+
+/* A changed price eases up into place. */
+@keyframes price-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.price-in {
+  animation: price-in 0.22s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .price-in {
+    animation: none;
+  }
+}
+
+/* Automation canvas (React Flow). base.css carries only structure; every
+   colour comes from the theme tokens so light/dark need nothing extra. */
+.automation-canvas {
+  background: var(--bg);
+}
+.automation-canvas .react-flow__pane {
+  cursor: grab;
+}
+.automation-canvas .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+.automation-canvas .react-flow__edge-path {
+  fill: none;
+}
+.automation-canvas .react-flow__node:focus-visible {
+  outline: none;
+}
+
+/* Promo bar (superadmin > Site banners). Colours arrive as --pb-* custom
+   properties set inline from validated #RRGGBB values; the attention
+   animations loop with a rest in between so they catch the eye without
+   nagging. */
+.promo-bar {
+  background: var(--pb-bg);
+  color: var(--pb-text);
+}
+.promo-bar[data-bg='gradient'] {
+  background: linear-gradient(90deg, var(--pb-bg), var(--pb-bg2), var(--pb-bg));
+  background-size: 200% 100%;
+}
+.promo-bar[data-bg='gradient'][data-animated='true'] {
+  animation: pb-bg-pan 8s linear infinite;
+}
+.promo-bar .pb-cta {
+  position: relative;
+  overflow: hidden;
+  background: var(--pb-cta-bg);
+  color: var(--pb-cta-text);
+}
+.promo-bar .pb-code {
+  background: var(--pb-code-bg);
+  color: var(--pb-code-text);
+}
+.pb-anim-pulse { animation: pb-pulse 1.8s ease-in-out infinite; }
+.pb-anim-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / 0.55) 50%, transparent 70%);
+  transform: translateX(-120%);
+  animation: pb-shimmer 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+.pb-icon-spin { animation: pb-spin 3s linear infinite; }
+.pb-icon-pulse { animation: pb-pulse 1.4s ease-in-out infinite; }
+
+@keyframes pb-bg-pan { from { background-position: 0% 0; } to { background-position: 200% 0; } }
+@keyframes pb-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes pb-shimmer { 0% { transform: translateX(-120%); } 60%, 100% { transform: translateX(120%); } }
+@keyframes pb-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-bar,
+  .promo-bar *,
+  .promo-bar *::after {
+    animation: none !important;
+  }
+}
+
+/* Hero line-art stickers (HeroArt.jsx) */
+.ha-glow {
+  background: radial-gradient(60% 55% at 50% 38%, rgb(67 56 202 / 0.4), rgb(49 46 129 / 0.18) 55%, transparent 100%);
+}
+.ha-float { animation: ha-float 7s ease-in-out infinite; transform-box: fill-box; }
+.ha-twinkle { animation: ha-twinkle 4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.ha-dash { animation: ha-dash 6s linear infinite; }
+.ha-flame { animation: ha-flame 0.9s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: 50% 0; }
+@keyframes ha-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+@keyframes ha-twinkle { 0%, 100% { opacity: 0.3; transform: scale(0.8); } 50% { opacity: 0.9; transform: scale(1.05); } }
+@keyframes ha-dash { to { stroke-dashoffset: -160; } }
+@keyframes ha-flame { from { transform: scaleY(0.8); opacity: 0.7; } to { transform: scaleY(1.15); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .ha-float, .ha-twinkle, .ha-dash, .ha-flame { animation: none; }
+}
