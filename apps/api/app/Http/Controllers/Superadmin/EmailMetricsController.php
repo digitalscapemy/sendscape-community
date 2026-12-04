@@ -7,6 +7,7 @@ use App\Models\Domain;
 use App\Models\SendLog;
 use App\Models\User;
 use App\Services\AccountStats;
+use App\Support\SesRegions;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,15 +27,22 @@ class EmailMetricsController extends Controller
         $validated = $request->validate([
             ...AccountStats::sendsRules(),
             'user_id' => 'sometimes|integer',
+            'region' => ['sometimes', 'string', 'max:32', function ($attr, $value, $fail) {
+                if (! SesRegions::exists($value)) {
+                    $fail('Unknown region.');
+                }
+            }],
         ]);
 
         $userId = isset($validated['user_id']) ? (int) $validated['user_id'] : null;
         $domainId = isset($validated['domain_id']) ? (int) $validated['domain_id'] : null;
+        $region = $validated['region'] ?? null;
 
         // Sandbox test traffic never reached SES - out, like every other stat.
         $base = fn () => SendLog::query()->notSandbox()
             ->when($userId, fn ($q) => $q->where('user_id', $userId))
-            ->when($domainId, fn ($q) => $q->where('domain_id', $domainId));
+            ->when($domainId, fn ($q) => $q->where('domain_id', $domainId))
+            ->when($region, fn ($q) => $q->inRegion($region));
 
         $data = $stats->sendsFor($base, $validated);
 
@@ -54,7 +62,63 @@ class EmailMetricsController extends Controller
             ->get(['id', 'domain', 'user_id'])
             ->mapWithKeys(fn ($d) => [$d->id => ['domain' => $d->domain, 'user_id' => $d->user_id]]));
 
+        $data['regions'] = $this->regionOptions();
+        $data['by_region'] = $this->byRegion($inWindow, $data['regions']);
+
         return response()->json(['data' => $data]);
+    }
+
+    /**
+     * Real sends per region in the window, with the reputation rates, so the
+     * whole platform reads at a glance. One count per region through the
+     * same inRegion scope the filter uses, so a row here and the filtered
+     * page can never disagree. Regions with no sends are left out.
+     */
+    private function byRegion(\Closure $inWindow, array $regions): array
+    {
+        $out = [];
+        foreach ($regions as $region) {
+            $r = $inWindow()
+                ->inRegion($region['id'])
+                ->whereIn('status', SendLog::SENT_STATUSES)
+                ->selectRaw('count(*) as sent')
+                ->selectRaw("sum(case when status = 'bounced' then 1 else 0 end) as bounced")
+                ->selectRaw("sum(case when status = 'complained' then 1 else 0 end) as complained")
+                ->toBase()
+                ->first();
+
+            $sent = (int) ($r->sent ?? 0);
+            if ($sent === 0) {
+                continue;
+            }
+
+            $out[] = [
+                ...$region,
+                'sent' => $sent,
+                'bounce_rate' => round(((int) $r->bounced) / $sent, 4),
+                'complaint_rate' => round(((int) $r->complained) / $sent, 4),
+            ];
+        }
+        usort($out, fn ($a, $b) => $b['sent'] <=> $a['sent']);
+
+        return $out;
+    }
+
+    /** Picker options: enabled regions plus any region a domain still lives in. */
+    private function regionOptions(): array
+    {
+        $ids = array_unique(array_merge(
+            SesRegions::enabled(),
+            Domain::withTrashed()->distinct()->pluck('region')->filter()->all(),
+        ));
+        $ids = array_values(array_filter($ids, fn ($id) => SesRegions::exists($id)));
+        sort($ids);
+
+        return array_map(fn ($id) => [
+            'id' => $id,
+            'label' => SesRegions::label($id),
+            'flag' => SesRegions::all()[$id]['flag'] ?? '',
+        ], $ids);
     }
 
     /** User picker: name/email search, newest first. */
