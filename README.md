@@ -161,11 +161,11 @@ Open **http://localhost:8080** and sign in. The API listens on **http://localhos
 
 ## 📨 Sending your first email
 
-Create an API key in the dashboard (**API Keys**), then:
+Create an API key in the dashboard (**API Keys**), export it as `SENDSCAPE_API_KEY`, then:
 
 ```bash
 curl -X POST http://localhost:8000/v1/emails \
-  -H "Authorization: Bearer ss_your_api_key" \
+  -H "Authorization: Bearer $SENDSCAPE_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: welcome-42" \
   -d '{
