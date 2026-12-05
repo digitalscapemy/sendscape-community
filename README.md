@@ -191,21 +191,21 @@ The full reference (HTTP API, SMTP, webhooks, broadcasts, MCP, limits) lives in 
 
 ```mermaid
 flowchart LR
-    A[Your app] -- REST /v1 --> API
-    B[AI assistant] -- MCP /mcp --> API
-    C[Browser] --> WEB[web<br/>React + nginx]
-    WEB -- /api --> API[api<br/>Laravel 12]
-    API --> DB[(PostgreSQL 16)]
-    API --> Q[[Queues]]
-    S[scheduler] --> Q
-    Q --> W1[worker]
-    Q --> W2[automation-worker]
-    Q --> W3[fastlane-worker]
-    W1 --> T{MailTransport}
+    A["Your app"] -->|"REST /v1"| API
+    B["AI assistant"] -->|"MCP /mcp"| API
+    C["Browser"] --> WEB["web<br/>React + nginx"]
+    WEB -->|"/api"| API["api<br/>Laravel 12"]
+    API --> DB[("PostgreSQL 16")]
+    API --> Q[["Queues"]]
+    S["scheduler"] --> Q
+    Q --> W1["worker"]
+    Q --> W2["automation-worker"]
+    Q --> W3["fastlane-worker"]
+    W1 --> T{"MailTransport"}
     W2 --> T
     W3 --> T
-    T --> SES[Amazon SES]
-    T --> SMTP[Any SMTP relay]
+    T --> SES["Amazon SES"]
+    T --> SMTP["Any SMTP relay"]
 ```
 
 | Service | Role |
