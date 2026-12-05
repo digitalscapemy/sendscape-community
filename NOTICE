@@ -1,11 +1,30 @@
 Sendscape Community
-Copyright (C) 2026 Digitalscape
+Copyright (C) 2026 Digitalscape and Sendscape contributors
 
 This program is free software: you can redistribute it and/or modify it
 under the terms of the GNU Affero General Public License as published by
-the Free Software Foundation, version 3.
+the Free Software Foundation, version 3 only (SPDX: AGPL-3.0-only).
 
-packages/mcp is licensed separately under the MIT License (see its LICENSE).
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public
+License in the LICENSE file for more details.
 
-"Sendscape" and the Sendscape logo are trademarks of Digitalscape and are
-not licensed under the AGPL. See TRADEMARKS.md.
+Components under other licenses
+-------------------------------
+
+packages/mcp      MIT License (see packages/mcp/LICENSE)
+
+Third-party dependencies installed by Composer (apps/api) and npm
+(apps/web, packages/mcp) are distributed under their own licenses, listed
+in each package's metadata. List them with:
+
+    cd apps/api && composer licenses
+    cd apps/web && npx license-checker --summary
+
+Trademarks
+----------
+
+"Sendscape" and the Sendscape logo, including the logo and icon files in
+.github/assets/ and apps/web/public/, are trademarks of Digitalscape and are
+not licensed under the AGPL or the MIT License. See TRADEMARKS.md.
