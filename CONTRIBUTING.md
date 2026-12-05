@@ -4,10 +4,14 @@ Thanks for helping. A few things to know before you open a pull request.
 
 ## Contributor License Agreement
 
-Every contributor signs our CLA once, through the CLA Assistant check on
-your first pull request. It lets us ship your change in both Sendscape
-Community (AGPL-3.0) and Sendscape Cloud. You keep the copyright to your
-work.
+Every contributor signs our [CLA](CLA.md) once, through the CLA Assistant
+check on your first pull request. It lets us ship your change in both
+Sendscape Community (AGPL-3.0) and Sendscape Cloud. You keep the copyright
+to your work.
+
+Your contribution is licensed under the license of the part of the
+repository it changes: AGPL-3.0 for everything except `packages/mcp`,
+which is MIT.
 
 ## Before you start
 
