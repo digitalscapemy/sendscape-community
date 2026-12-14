@@ -24,7 +24,7 @@ const ENV = {
     [<Code key="k">SENDSCAPE_API_KEY</Code>, 'Yes', 'Your API key (ss_...). A sending-only key can send; reading emails needs full access.'],
     [<Code key="f">SENDSCAPE_FROM</Code>, 'No', 'Default from address when the assistant does not give one.'],
     [<Code key="r">SENDSCAPE_REPLY_TO</Code>, 'No', 'Default reply-to address.'],
-    [<Code key="d">SENDSCAPE_ALLOWED_DIRS</Code>, 'No', 'Comma-separated folders the server may read attachments from. Unset means any file you can read.'],
+    [<Code key="d">SENDSCAPE_ALLOWED_DIRS</Code>, 'Recommended', 'Comma-separated folders the server may read attachments from, e.g. /Users/me/Desktop,/Users/me/Documents. Unset means only files inside the folder the server was started in - and none at all when that folder is your home folder or the filesystem root, which is where Claude Desktop usually starts it.'],
     [<Code key="u">SENDSCAPE_API_URL</Code>, 'No', `Defaults to ${PUBLIC_API_URL}.`],
   ],
 }
@@ -56,7 +56,10 @@ export default function McpLocal() {
 
       <H2 id="install">Install</H2>
       <P>
-        Create an API key under API Keys in the dashboard, then add the server. It needs Node.js 20 or newer.
+        Create an API key under API Keys in the dashboard, then add the server. It needs Node.js 20 or newer. Set{' '}
+        <Code>SENDSCAPE_ALLOWED_DIRS</Code> to the folders your attachments live in (see{' '}
+        <DocLink to="mcp-local" hash="config">Configuration</DocLink>); in Claude Code add{' '}
+        <Code>-e SENDSCAPE_ALLOWED_DIRS=...</Code> the same way.
       </P>
       <Snippet tabs={INSTALL} />
 
@@ -88,7 +91,17 @@ export default function McpLocal() {
 
       <H2 id="safety">Privacy</H2>
       <UL>
-        <li>The server only reads a file when the assistant names it in an attachment. Set SENDSCAPE_ALLOWED_DIRS to limit it to certain folders.</li>
+        <li>
+          The server only reads a file when the assistant names it in an attachment, and only from the folders in{' '}
+          <Code>SENDSCAPE_ALLOWED_DIRS</Code>. Without it, only files under the folder the server started in can be
+          sent, so set it to send files from anywhere else (Claude Desktop in particular). Symlinks are resolved before
+          the check.
+        </li>
+        <li>
+          Key and credential files are always refused, even inside an allowed folder: <Code>.ssh</Code>,{' '}
+          <Code>.aws</Code>, <Code>.env</Code> files, private keys (<Code>id_rsa</Code>, <Code>*.pem</Code>,{' '}
+          <Code>*.key</Code>, ...) and similar.
+        </li>
         <li>File contents never go back to the assistant, only the name and size.</li>
         <li>Every send follows the same rules as the API: verified domains, suppressions, quotas.</li>
       </UL>

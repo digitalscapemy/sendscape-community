@@ -6,10 +6,12 @@ use App\Http\Controllers\Concerns\PresentsUser;
 use App\Mail\SecurityAlert;
 use App\Models\User;
 use App\Services\PlatformMailer;
+use App\Services\SecurityAlerts;
 use App\Services\SecurityLog;
 use App\Services\TwoFactor;
 use App\Services\TwoFactorCodes;
 use App\Support\CredentialRevoker;
+use App\Support\DashboardToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -103,6 +105,11 @@ class TwoFactorController extends Controller
 
         $this->confirmIdentity($request, $user, requireCode: true);
 
+        // Codes on screen are as good as a second factor, so the owner is told,
+        // like a replacement. The ledger keeps its own event name.
+        app(SecurityLog::class)->record('two_factor.codes_viewed', $user);
+        app(SecurityAlerts::class)->notify($user, 'security.two_factor_codes_viewed');
+
         return response()->json(['recovery_codes' => $user->two_factor_recovery_codes ?? []]);
     }
 
@@ -143,52 +150,60 @@ class TwoFactorController extends Controller
     /**
      * Prove the caller is the account owner, not just a session holder.
      *
-     * The asymmetry is deliberate. A Google-only account has no password to
-     * re-enter, so turning protection ON accepts the session alone - that is
-     * safe. Turning it OFF, or revealing the recovery codes, never is: those
-     * demand a valid TOTP or recovery code instead.
+     * Turning protection ON (requireCode false): a password account re-enters
+     * its password; a password-less (Google/GitHub-only) account has none, so
+     * it must have signed in through its provider moments ago
+     * (DashboardToken::signedInRecently) - otherwise a long-lived or stolen
+     * session could bind its own authenticator and lock the owner out.
+     *
+     * Turning it OFF, or revealing/replacing the recovery codes (requireCode
+     * true), ALSO demands a valid TOTP or recovery code - for password accounts
+     * on top of the password, since a phished password plus a session must not
+     * be enough to strip the second factor.
      */
     protected function confirmIdentity(Request $request, User $user, bool $requireCode): void
     {
+        $rules = [];
+
         if (! is_null($user->password)) {
-            $request->validate(['current_password' => ['required', 'current_password:sanctum']]);
+            $rules['current_password'] = ['required', 'current_password:sanctum'];
+        }
+
+        if ($requireCode) {
+            $rules['code'] = ['required', 'string', 'max:32'];
+        }
+
+        if (is_null($user->password) && ! $requireCode) {
+            abort_unless(
+                DashboardToken::signedInRecently($user),
+                403,
+                'For your security, sign out and sign in again with Google or GitHub, then try again within '
+                    .DashboardToken::RECENT_SIGNIN_MINUTES.' minutes.'
+            );
 
             return;
         }
 
-        if (! $requireCode) {
-            return;
-        }
+        // Password is checked before the code is spent, so a wrong password
+        // never burns a recovery code.
+        $data = $request->validate($rules);
 
-        $data = $request->validate(['code' => ['required', 'string', 'max:32']]);
-
-        if (! $this->consumeAnyCode($user, $data['code'])) {
+        if ($requireCode && ! $this->consumeAnyCode($user, $data['code'])) {
             throw ValidationException::withMessages(['code' => 'That code is not valid.']);
         }
     }
 
-    /** A TOTP or a recovery code, for password-less accounts. */
+    /** A TOTP or a recovery code, spent atomically (TwoFactorCodes). */
     protected function consumeAnyCode(User $user, string $code): bool
     {
         $code = trim($code);
+        $codes = app(TwoFactorCodes::class);
 
-        if (str_contains($code, '-')) {
-            return app(TwoFactorCodes::class)->consumeRecoveryCode($user, $code);
+        if (TwoFactorCodes::looksLikeRecoveryCode($code)) {
+            return $codes->consumeRecoveryCode($user, $code);
         }
 
-        $step = app(TwoFactor::class)->verify(
-            (string) $user->two_factor_secret,
-            $code,
-            $user->two_factor_last_timestep
-        );
-
-        if ($step === null) {
-            return false;
-        }
-
-        $user->forceFill(['two_factor_last_timestep' => $step])->save();
-
-        return true;
+        return $codes->consumeTotp($user, $code, app(TwoFactor::class));
     }
 
     /**

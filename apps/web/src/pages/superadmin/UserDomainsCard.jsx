@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowRightLeft, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import api from '../../lib/api'
-import { Button, Card, Checkbox, Field, Input, Modal, Spinner } from '../../components/ui'
+import { Button, Card, Checkbox, Field, Input, Modal, Select, Spinner } from '../../components/ui'
 import StatusPill from '../../components/StatusPill'
 import CopyableMono from '../../components/CopyableMono'
 import SlideOver from '../../components/SlideOver'
@@ -69,6 +69,11 @@ export default function UserDomainsCard({ user, onChanged }) {
                 {d.domain}
               </button>
               <div className="flex shrink-0 items-center gap-2">
+                {d.region && (
+                  <span title={`SES region ${d.region}`} className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted">
+                    {d.region_label || d.region}
+                  </span>
+                )}
                 <StatusPill status={overallDomainPill(d)} />
                 <button
                   onClick={() => setTransferring(d)}
@@ -277,7 +282,9 @@ function DomainSlideOver({ domain, base, onClose, onUpdated }) {
   }
 
   const verify = () => run(() => api.post(`${base}/${domain.id}/verify`))
+  const enable = () => run(() => api.post(`${base}/${domain.id}/enable`))
   const track = (field, value) => run(() => api.patch(`${base}/${domain.id}`, { [field]: value }))
+  const fastLane = (value) => run(() => api.post(`${base}/${domain.id}/fast-lane`, { fast_lane: value }))
 
   return (
     <SlideOver open={!!domain} onClose={onClose} title={domain?.domain || ''}>
@@ -297,7 +304,23 @@ function DomainSlideOver({ domain, base, onClose, onUpdated }) {
             </Row>
             {domain.verified_at && <Row label="Verified">{formatDate(domain.verified_at)}</Row>}
             {domain.last_checked_at && <Row label="Last checked">{formatDate(domain.last_checked_at)}</Row>}
+            <Row label="Region">
+              <span className="text-text">
+                {domain.region_label || domain.region} <span className="font-mono text-xs text-muted">({domain.region})</span>
+              </span>
+            </Row>
           </div>
+
+          {domain.disabled && (
+            <div className="space-y-2 rounded-lg border border-danger/40 bg-danger-soft/40 p-3 text-sm">
+              <div className="font-medium text-danger">Sending stopped on this domain&apos;s own rates</div>
+              <p className="text-text">{domain.disabled.reason}</p>
+              <p className="text-xs text-muted">Since {formatDate(domain.disabled.disabled_at)}. Re-enabling restarts its evidence window.</p>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={enable}>
+                Re-enable sending
+              </Button>
+            </div>
+          )}
 
           <Button variant="secondary" disabled={busy} onClick={verify}>
             <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} /> Check status now
@@ -312,6 +335,20 @@ function DomainSlideOver({ domain, base, onClose, onUpdated }) {
               <Toggle checked={domain.track_clicks} disabled={busy} onChange={(v) => track('track_clicks', v)} />
             </Row>
           </div>
+
+          <div className="space-y-3">
+            <h4 className="text-xs font-medium uppercase tracking-wide text-muted">Fast lane</h4>
+            <Row label={domain.fast_lane_at ? `On since ${formatDate(domain.fast_lane_at)}` : 'Off'}>
+              <Toggle checked={!!domain.fast_lane_at} disabled={busy} onChange={fastLane} />
+            </Row>
+            <p className="text-xs text-muted">
+              Accepted instantly, delivered by the fastlane workers at the region&apos;s bulk rate; skips broadcast waves,
+              the bulk guard and new-account pacing. Customers request it from their domain page; requests are reviewed under Trust &amp; Safety &gt; Fast lane. Switching
+              it off mails the customer.
+            </p>
+          </div>
+
+          <MoveRegion domain={domain} base={base} onMoved={onUpdated} />
 
           <div className="space-y-3">
             <h4 className="text-xs font-medium uppercase tracking-wide text-muted">DNS records</h4>
@@ -331,6 +368,74 @@ function DomainSlideOver({ domain, base, onClose, onUpdated }) {
         </div>
       )}
     </SlideOver>
+  )
+}
+
+// Move the domain to another SES region (e.g. AWS paused its region). Same
+// domain row: API keys, SMTP and history stay. New DKIM + MX records are
+// generated; the customer is emailed them and sending resumes once they are
+// live.
+function MoveRegion({ domain, base, onMoved }) {
+  const [regions, setRegions] = useState([])
+  const [target, setTarget] = useState('')
+  const [notify, setNotify] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState('')
+
+  useEffect(() => {
+    api.get('/superadmin/regions').then((r) => setRegions(r.data.data)).catch(() => {})
+  }, [])
+  useEffect(() => {
+    setTarget('')
+    setError('')
+    setDone('')
+  }, [domain.id])
+
+  const options = regions.filter((r) => r.id !== domain.region)
+
+  async function move() {
+    const label = regions.find((r) => r.id === target)?.label || target
+    if (!window.confirm(`Move ${domain.domain} to ${label}? It stops sending until the customer publishes the new DNS records.`)) return
+    setBusy(true)
+    setError('')
+    setDone('')
+    try {
+      const r = await api.post(`${base}/${domain.id}/move-region`, { region: target, notify })
+      onMoved(r.data.data)
+      setDone(notify ? `Moved to ${label}. The customer was emailed the new records.` : `Moved to ${label}.`)
+      setTarget('')
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not move the domain.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <h4 className="text-xs font-medium uppercase tracking-wide text-muted">Move to another region</h4>
+      <p className="text-xs text-muted">
+        Keeps the same domain, API keys and SMTP credentials. New DKIM and MX records are generated; sending resumes
+        once they are live.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={target} onChange={(e) => setTarget(e.target.value)} className="min-w-0 flex-1">
+          <option value="">Pick a region</option>
+          {options.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.label} ({r.id}){r.enabled ? '' : ' - closed to new domains'}
+            </option>
+          ))}
+        </Select>
+        <Button size="sm" variant="secondary" disabled={busy || !target} onClick={move}>
+          {busy ? 'Moving...' : 'Move'}
+        </Button>
+      </div>
+      <Checkbox checked={notify} onChange={(e) => setNotify(e.target.checked)} label="Email the customer the new records" />
+      {error && <div className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</div>}
+      {done && <div className="rounded-lg bg-success-soft px-3 py-2 text-sm text-success">{done}</div>}
+    </div>
   )
 }
 

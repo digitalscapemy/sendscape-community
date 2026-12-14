@@ -60,13 +60,14 @@ class PollDomainVerification extends Command
                 continue;
             }
 
-            // Lookalike brand domains (meta-support.com) added before the guard:
-            // never verify them; the guard decides what else happens (SendGuard).
+            // The edition guard may refuse a domain outright (DomainRefused):
+            // never verify those. Cloud holds brand-named domains instead of
+            // refusing, so they verify and the send path keeps them quiet.
             if ($domain->verification_status !== 'verified' && $domain->user) {
                 try {
                     app(SendGuard::class)->assertDomain($domain->user, $domain->domain);
                 } catch (DomainRefused) {
-                    $this->line("  - {$domain->domain}: imitates a protected brand, not verifying");
+                    $this->line("  - {$domain->domain}: refused by the send guard, not verifying");
 
                     continue;
                 }

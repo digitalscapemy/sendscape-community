@@ -56,6 +56,13 @@ class SecurityEventController extends Controller
         'admin.user_unpaused',
         'admin.review_closed',
         'account.self_resumed',
+        'account.custom_limit_reached',
+        'account.custom_limit_updated',
+        'account.custom_limit_reenabled',
+        'billing.overage_cap_changed',
+        'domain.disabled',
+        'broadcast.resumed',
+        'admin.domain_reenabled',
         'admin.plan_changed',
         'admin.limits_changed',
         'admin.email_verified',
@@ -66,6 +73,7 @@ class SecurityEventController extends Controller
         'admin.password_reset_sent',
         'admin.domain_added',
         'admin.domain_removed',
+        'admin.domain_region_moved',
         'admin.domain_tracking_changed',
         'admin.credits_adjusted',
         'billing.voucher_plan_granted',
@@ -78,6 +86,15 @@ class SecurityEventController extends Controller
         'admin.appeal_info_requested',
         'admin.appeal_approved',
         'admin.appeal_rejected',
+        // Cloud brand verification (App\Services\BrandVerification).
+        'brand.verification_required',
+        'brand.authorization_submitted',
+        'brand.authorization_updated',
+        'brand.authorization_withdrawn',
+        'admin.brand_authorization_approved',
+        'admin.brand_authorization_rejected',
+        'admin.brand_authorization_info_requested',
+        'admin.brand_authorization_revoked',
     ];
 
     public function index(Request $request): JsonResponse

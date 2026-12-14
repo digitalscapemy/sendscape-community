@@ -6,6 +6,7 @@ use App\Exceptions\AppealRefused;
 use App\Mail\AppealDecided;
 use App\Mail\AppealNeedsInfo;
 use App\Mail\AppealReceived;
+use App\Mail\AppealRepliedInternal;
 use App\Mail\AppealSubmittedInternal;
 use App\Models\AccountRestriction;
 use App\Models\Appeal;
@@ -115,7 +116,7 @@ class AppealService
             DB::afterCommit(function () use ($account, $appeal) {
                 $this->mailer->send($account, 'appeal.received', new AppealReceived($account, $appeal), 'appeal-received:'.$appeal->id);
                 $this->mailer->sendToAddress(
-                    (string) (config('mail.trust_inbox') ?: config('mail.sales_inbox')),
+                    $this->trustInbox(),
                     new AppealSubmittedInternal($appeal->load('user', 'restriction'), $this->health->report($account, false)['status']),
                 );
             });
@@ -150,9 +151,18 @@ class AppealService
                 $appeal->touch();
             }
             $this->log->record('appeal.replied', $appeal->user, ['reference' => $appeal->reference], $author);
+            // The customer answered: tell the operator, or the appeal sits
+            // waiting on a reply nobody saw.
+            $this->mailer->sendToAddress($this->trustInbox(), new AppealRepliedInternal($appeal->loadMissing('user'), $body));
         }
 
         return $msg;
+    }
+
+    /** Where operator alerts about appeals go (config/mail.php trust_inbox). */
+    protected function trustInbox(): string
+    {
+        return (string) (config('mail.trust_inbox') ?: config('mail.sales_inbox'));
     }
 
     public function withdraw(Appeal $appeal, User $actor): Appeal

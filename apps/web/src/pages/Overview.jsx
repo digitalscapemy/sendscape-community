@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { dash } from '../lib/paths'
-import { AlertTriangle, Ticket } from 'lucide-react'
+import { Ticket } from 'lucide-react'
 import api from '../lib/api'
 import useOverview from '../lib/useOverview'
 import { formatDate } from '../lib/dates'
@@ -117,19 +117,6 @@ export default function Overview() {
           <RangeDropdown range={range} onChange={setRange} days={stats?.days} />
         </div>
       </div>
-
-      {data.account.is_paused && (
-        <div className="mb-4 flex shrink-0 items-start gap-3 rounded-xl border border-danger/40 bg-danger-soft p-4">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-danger" />
-          <div>
-            <div className="text-sm font-semibold text-danger">Account paused</div>
-            <div className="text-sm text-danger/90">{data.account.paused_reason}</div>
-            <Link to={dash(account, '/health')} className="mt-1 inline-block text-sm font-medium text-danger underline">
-              See why and appeal
-            </Link>
-          </div>
-        </div>
-      )}
 
       {data.reputation.total === 0 && <Quickstart />}
 

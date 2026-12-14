@@ -42,9 +42,10 @@ const CORE_SECTIONS = {
   'sa.analytics': [
     { to: '/metrics', label: 'Email metrics' },
   ],
+  // Appeals has its own sidebar entry (with the open count), not a tab here.
   'sa.trust': [
-    { to: '/appeals', label: 'Appeals' },
     { to: '/policies', label: 'Policies' },
+    { to: '/fast-lane', label: 'Fast lane' },
   ],
   'sa.users': [
     { to: '/users', label: 'Users' },
@@ -53,9 +54,11 @@ const CORE_SECTIONS = {
   ],
   'sa.deliverability': [
     { to: '/suppressions', label: 'Suppressions' },
+    { to: '/bulk-sends', label: 'Bulk sends' },
     { to: '/blocked-domains', label: 'Blocked domains' },
     { to: '/domain-cleanup', label: 'Domain cleanup' },
     { to: '/regions', label: 'Regions' },
+    { to: '/ses-accounts', label: 'SES accounts' },
   ],
   'sa.messaging': [
     { to: '/announcements', label: 'Announcements' },
@@ -63,6 +66,7 @@ const CORE_SECTIONS = {
   ],
   'sa.settings': [
     { to: '/integrations', label: 'Integrations' },
+    { to: '/api-tokens', label: 'API tokens' },
   ],
 }
 

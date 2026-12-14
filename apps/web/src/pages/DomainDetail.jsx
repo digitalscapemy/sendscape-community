@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import FastLaneCard from '../components/FastLaneCard'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { dash } from '../lib/paths'
 import { useAuth } from '../auth/AuthContext'
@@ -14,10 +15,11 @@ import InboundCard from '../components/InboundCard'
 import Toggle from '../components/Toggle'
 import SenderLogoCard from '../components/SenderLogoCard'
 import SpamTipsModal from '../components/SpamTipsModal'
+import BrandBadge, { BrandCard } from '../components/BrandBadge'
 import { autoDeleteInfo, autoDeleteLabel, mailFromPill, overallDomainPill } from '../lib/domainStatus'
 import { BRAND_LOGOS } from '../components/BrandLogos'
 import { clearDcApplied, isDcApplied, markDcApplied } from '../lib/domainConnectState'
-import { formatDate, formatTime } from '../lib/dates'
+import { formatDate, formatDateTime, formatTime } from '../lib/dates'
 import { SUPPORT_EMAIL } from '../lib/snippets'
 
 // Domain Connect providerIds are domains ("cloudflare.com") - map the ones we
@@ -110,6 +112,10 @@ export default function DomainDetail() {
     setError(null)
     try {
       await api.delete(`/domains/${id}`)
+      // Re-adding the same name RESTORES this row (same id), so a leftover
+      // "records added" marker would show the progress card for records that
+      // no longer exist.
+      clearDcApplied(id)
       navigate(dash(account, '/domains'))
     } catch (err) {
       setError(err.response?.data?.message || 'Could not delete this domain.')
@@ -200,6 +206,8 @@ export default function DomainDetail() {
   }
 
   const claimed = !!domain.claimed
+  // Cloud brand verification: mail using the brand is held from this domain.
+  const brandHeld = !!domain.brand && domain.brand.state !== 'authorized'
   const verified = domain.verification_status === 'verified'
   // The domain reads Verified only when every required section is done -
   // sending is gated on DKIM alone, which "Sending: Enabled" keeps truthful.
@@ -243,8 +251,15 @@ export default function DomainDetail() {
           </Meta>
         )}
         <Meta label="Sending">
-          <span className="text-sm text-text">{domain.sending_enabled ? 'Enabled' : 'Disabled'}</span>
+          <span className={`text-sm ${domain.disabled ? 'text-danger' : brandHeld ? 'text-warning' : 'text-text'}`}>
+            {domain.disabled ? 'Stopped' : brandHeld ? `Held (${domain.brand.brand})` : domain.sending_enabled ? 'Enabled' : 'Disabled'}
+          </span>
         </Meta>
+        {domain.brand && (
+          <Meta label="Brand">
+            <BrandBadge domain={domain} />
+          </Meta>
+        )}
         {autoDelete && (
           <Meta label="Auto-remove">
             <span className={`text-sm ${autoDelete.soon ? 'text-warning' : 'text-text'}`}>
@@ -287,6 +302,10 @@ export default function DomainDetail() {
           </p>
         </Card>
       )}
+
+      {domain.disabled && <DisabledCard domain={domain} />}
+
+      <BrandCard domain={domain} />
 
       {claimed && <ClaimedCard domain={domain} checking={checking} onCheck={verify} />}
 
@@ -411,6 +430,8 @@ export default function DomainDetail() {
 
       {verified && <SenderLogoCard domain={domain} canWrite={can('domains.write')} onDmarc={setDmarc} />}
 
+      {verified && !claimed && <FastLaneCard domain={domain} canWrite={can('domains.write')} />}
+
       <Card className="mt-6 border-danger/40 bg-danger-soft/40 p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -512,6 +533,22 @@ function ClaimedCard({ domain, checking, onCheck }) {
           </Button>
         </div>
       </div>
+    </Card>
+  )
+}
+
+// Stopped on this domain's own bounce or complaint rate (Mailgun's model);
+// only Sendscape support re-enables it.
+function DisabledCard({ domain }) {
+  return (
+    <Card className="mb-6 border-danger/40 bg-danger-soft/40 p-5">
+      <h3 className="text-sm font-semibold text-danger">Sending from this domain is stopped</h3>
+      <p className="mt-1 text-sm text-text">{domain.disabled.reason}</p>
+      <p className="mt-1 text-sm text-muted">
+        Stopped on {formatDateTime(domain.disabled.disabled_at)}. Your other domains keep sending. Remove the
+        addresses that bounced or complained (Suppressions), find where the list came from, then contact support to
+        re-enable <span className="font-mono text-text">{domain.domain}</span>.
+      </p>
     </Card>
   )
 }

@@ -59,6 +59,8 @@ const SuperadminUserDetail = lazyPage(() => import('./pages/superadmin/UserDetai
 const SuperadminBans = lazyPage(() => import('./pages/superadmin/Bans'))
 const SuperadminBlockedDomains = lazyPage(() => import('./pages/superadmin/BlockedDomains'))
 const SuperadminSuppressions = lazyPage(() => import('./pages/superadmin/Suppressions'))
+const SuperadminBulkSends = lazyPage(() => import('./pages/superadmin/BulkSends'))
+const SuperadminFastLaneRequests = lazyPage(() => import('./pages/superadmin/FastLaneRequests'))
 const SuperadminSendLog = lazyPage(() => import('./pages/superadmin/SendLog'))
 const SuperadminBroadcasts = lazyPage(() => import('./pages/superadmin/Broadcasts'))
 const SuperadminAnnouncements = lazyPage(() => import('./pages/superadmin/Announcements'))
@@ -66,7 +68,9 @@ const SuperadminEmailTemplates = lazyPage(() => import('./pages/superadmin/Email
 const SuperadminEmailTemplateEditor = lazyPage(() => import('./pages/superadmin/EmailTemplateEditor'))
 const SuperadminDomainCleanup = lazyPage(() => import('./pages/superadmin/DomainCleanup'))
 const SuperadminRegions = lazyPage(() => import('./pages/superadmin/Regions'))
+const SuperadminSesAccounts = lazyPage(() => import('./pages/superadmin/SesAccounts'))
 const SuperadminIntegrations = lazyPage(() => import('./pages/superadmin/Integrations'))
+const SuperadminApiTokens = lazyPage(() => import('./pages/superadmin/ApiTokens'))
 const SuperadminAppeals = lazyPage(() => import('./pages/superadmin/Appeals'))
 const SuperadminAppealReview = lazyPage(() => import('./pages/superadmin/AppealReview'))
 const SuperadminPolicies = lazyPage(() => import('./pages/superadmin/Policies'))
@@ -317,9 +321,11 @@ export default function App() {
         <Route element={<SectionLayout section="sa.analytics" base="/superadmin" />}>
           <Route path="metrics" element={<SuperadminEmailMetrics />} />
         </Route>
+        {/* Appeals: its own sidebar entry with the open count (SuperadminShell). */}
+        <Route path="appeals" element={<SuperadminAppeals />} />
         <Route element={<SectionLayout section="sa.trust" base="/superadmin" />}>
-          <Route path="appeals" element={<SuperadminAppeals />} />
           <Route path="policies" element={<SuperadminPolicies />} />
+          <Route path="fast-lane" element={<SuperadminFastLaneRequests />} />
         </Route>
         <Route path="appeals/:id" element={<SuperadminAppealReview />} />
         <Route element={<SectionLayout section="sa.users" base="/superadmin" />}>
@@ -332,9 +338,11 @@ export default function App() {
         <Route path="broadcasts" element={<SuperadminBroadcasts />} />
         <Route element={<SectionLayout section="sa.deliverability" base="/superadmin" />}>
           <Route path="suppressions" element={<SuperadminSuppressions />} />
+          <Route path="bulk-sends" element={<SuperadminBulkSends />} />
           <Route path="blocked-domains" element={<SuperadminBlockedDomains key="sending" kind="sending" />} />
           <Route path="domain-cleanup" element={<SuperadminDomainCleanup />} />
           <Route path="regions" element={<SuperadminRegions />} />
+          <Route path="ses-accounts" element={<SuperadminSesAccounts />} />
         </Route>
         <Route element={<SectionLayout section="sa.messaging" base="/superadmin" />}>
           <Route path="announcements" element={<SuperadminAnnouncements />} />
@@ -344,6 +352,7 @@ export default function App() {
         <Route path="email-templates/:key" element={<SuperadminEmailTemplateEditor />} />
         <Route element={<SectionLayout section="sa.settings" base="/superadmin" />}>
           <Route path="integrations" element={<SuperadminIntegrations />} />
+          <Route path="api-tokens" element={<SuperadminApiTokens />} />
         </Route>
         {edition.superadminRoutes()}
       </Route>

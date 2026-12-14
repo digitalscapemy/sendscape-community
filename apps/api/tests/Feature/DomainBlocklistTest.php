@@ -118,7 +118,7 @@ class DomainBlocklistTest extends TestCase
         $provider->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn((new SocialiteUser)->map([
                 'id' => 'g-1', 'name' => 'Spam', 'nickname' => null, 'email' => 'a@b.lovie.me', 'avatar' => null,
-            ]));
+            ])->setRaw(['email_verified' => true]));
 
         $location = $this->get('/api/auth/google/callback'.$this->signupState())->assertRedirect()->headers->get('Location');
 

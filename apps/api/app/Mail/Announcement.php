@@ -43,10 +43,14 @@ class Announcement extends PlatformMail
 
     public function envelope(): Envelope
     {
+        // The newsletter address (its own reputation), signed by the founder;
+        // replies go to support.
         $from = config('notifications.from.newsletter');
+        $persona = app(\App\Services\MailBranding::class)->persona($this->templateKey());
 
         return new Envelope(
-            from: $from ? new Address($from, config('app.name')) : null,
+            from: $from ? new Address($from, $persona['name'] ?? config('app.name')) : null,
+            replyTo: $persona ? [new Address($persona['reply_to'])] : [],
             subject: $this->renderTemplate()['subject'],
         );
     }

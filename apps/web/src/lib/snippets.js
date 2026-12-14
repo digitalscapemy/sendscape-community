@@ -97,7 +97,8 @@ export function localMcpSnippets({ apiKey = 'ss_xxxxxxxxx', from = 'Acme <hello@
       "args": ["-y", "${LOCAL_MCP_PACKAGE}"],
       "env": {
         "SENDSCAPE_API_KEY": "${apiKey}",
-        "SENDSCAPE_FROM": "${from}"
+        "SENDSCAPE_FROM": "${from}",
+        "SENDSCAPE_ALLOWED_DIRS": "/Users/me/Desktop,/Users/me/Documents"
       }
     }
   }

@@ -20,9 +20,16 @@ class PrepareBroadcast implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 3;
+    /** Real exceptions before the job fails; a killed worker is not one. */
+    public int $maxExceptions = 3;
 
     public function __construct(public int $broadcastId) {}
+
+    /** Idempotent, so a restart mid-snapshot just runs it again. */
+    public function retryUntil(): \DateTimeInterface
+    {
+        return now()->addDay();
+    }
 
     public function handle(): void
     {
@@ -49,7 +56,7 @@ class PrepareBroadcast implements ShouldQueue
 
         $broadcast->forceFill(['total_recipients' => $broadcast->recipients()->count()])->save();
 
-        SendBroadcastChunk::dispatch($broadcast->id);
+        SendBroadcastChunk::restart($broadcast->id);
     }
 
     public function failed(?\Throwable $e): void

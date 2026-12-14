@@ -159,6 +159,9 @@ class EmailTemplateController extends Controller
             'accent_color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'footer_text' => ['sometimes', 'nullable', 'string', 'max:300'],
             'support_email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'founder_name' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'founder_email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'support_name' => ['sometimes', 'nullable', 'string', 'max:60'],
         ]);
 
         foreach ($data as $field => $value) {

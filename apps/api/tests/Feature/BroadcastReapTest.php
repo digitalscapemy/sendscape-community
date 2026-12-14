@@ -30,13 +30,15 @@ class BroadcastReapTest extends TestCase
         return $broadcast->fresh();
     }
 
-    public function test_a_stalled_broadcast_is_failed_and_its_pending_recipients_skipped(): void
+    // Stalled for less than the give-up window = restarted instead
+    // (BroadcastRestartTest); past it the broadcast is failed.
+    public function test_a_broadcast_stalled_past_the_give_up_window_is_failed_and_its_pending_recipients_skipped(): void
     {
         $user = User::factory()->create();
-        $broadcast = $this->sendingBroadcast($user, 45);
+        $broadcast = $this->sendingBroadcast($user, 25 * 60);
         BroadcastRecipient::create(['broadcast_id' => $broadcast->id, 'email' => 'a@example.com', 'status' => 'sent']);
         BroadcastRecipient::create(['broadcast_id' => $broadcast->id, 'email' => 'b@example.com', 'status' => 'pending']);
-        BroadcastRecipient::whereIn('email', ['a@example.com', 'b@example.com'])->update(['updated_at' => now()->subMinutes(45)]);
+        BroadcastRecipient::whereIn('email', ['a@example.com', 'b@example.com'])->update(['updated_at' => now()->subMinutes(25 * 60)]);
 
         $this->artisan('broadcasts:reap')->assertSuccessful();
 

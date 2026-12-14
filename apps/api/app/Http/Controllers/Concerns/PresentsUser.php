@@ -58,6 +58,7 @@ trait PresentsUser
                 'security' => true,
                 'product_news' => (bool) $user->notify_product_news,
                 'usage_digest' => (bool) $user->notify_usage_digest,
+                'policy_updates' => (bool) ($user->notify_policy_updates ?? true),
             ],
         ];
     }

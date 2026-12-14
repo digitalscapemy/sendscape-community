@@ -58,7 +58,13 @@ final class EmailPayload
         $max = SendCore::MAX_RECIPIENTS_PER_MESSAGE;
 
         $rules = [
-            'from' => ['required', 'string', 'max:255'],
+            // Exactly one mailbox ("Name <a@x>" or a@x): a list such as
+            // 'ceo@victim.com,me@mine.com' is a field error, never a send.
+            'from' => ['required', 'string', 'max:255', function (string $attribute, mixed $value, \Closure $fail) {
+                if (is_string($value) && SendCore::parseSender($value)[0] === '') {
+                    $fail('The from field must be exactly one email address, optionally with a display name ("Name <you@yourdomain.com>").');
+                }
+            }],
             'to' => ['required', 'array', 'min:1', "max:{$max}"],
             'to.*' => ['required', 'string', 'email'],
             'cc' => ['nullable', 'array', "max:{$max}"],

@@ -127,4 +127,17 @@ return [
 
     'sales_inbox' => env('SALES_INBOX', 'support@'.(parse_url((string) env('FRONTEND_URL', 'http://localhost'), PHP_URL_HOST) ?: 'localhost')),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Trust & Safety Inbox
+    |--------------------------------------------------------------------------
+    |
+    | Where new appeals and customers' replies on an appeal are emailed
+    | (AppealService), so the operator notices them without opening the panel.
+    | Reply-To is the customer.
+    |
+    */
+
+    'trust_inbox' => env('TRUST_INBOX', 'support@'.(parse_url((string) env('FRONTEND_URL', 'http://localhost'), PHP_URL_HOST) ?: 'localhost')),
+
 ];

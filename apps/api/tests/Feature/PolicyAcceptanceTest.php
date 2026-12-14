@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Mail\PolicyUpdated;
+use App\Mail\PoliciesUpdated;
 use App\Models\Domain;
 use App\Models\PolicyAcceptance;
 use App\Models\PolicyAnnouncement;
@@ -160,15 +160,15 @@ class PolicyAcceptanceTest extends TestCase
         $purged->forceFill(['purged_at' => now()])->save();
         Mail::fake(); // drop the suspension notice queued above
 
-        $this->artisan('policy:announce', ['policy' => 'aup', '--summary' => 'Clearer rules on lists.'])->assertSuccessful();
+        $this->artisan('policy:announce', ['policies' => ['aup'], '--summary' => 'Clearer rules on lists.'])->assertSuccessful();
 
-        Mail::assertQueued(PolicyUpdated::class, 3);
-        Mail::assertQueued(PolicyUpdated::class, fn ($m) => $m->hasTo($suspended->email));
-        Mail::assertNotQueued(PolicyUpdated::class, fn ($m) => $m->hasTo($purged->email));
+        Mail::assertQueued(PoliciesUpdated::class, 3);
+        Mail::assertQueued(PoliciesUpdated::class, fn ($m) => $m->hasTo($suspended->email));
+        Mail::assertNotQueued(PoliciesUpdated::class, fn ($m) => $m->hasTo($purged->email));
 
         // Re-running the same version reaches nobody new.
-        $this->artisan('policy:announce', ['policy' => 'aup', '--summary' => 'Clearer rules on lists.'])->assertSuccessful();
-        Mail::assertQueued(PolicyUpdated::class, 3);
+        $this->artisan('policy:announce', ['policies' => ['aup'], '--summary' => 'Clearer rules on lists.'])->assertSuccessful();
+        Mail::assertQueued(PoliciesUpdated::class, 3);
 
         $ann = PolicyAnnouncement::firstOrFail();
         $this->assertSame(3, $ann->recipients);
@@ -180,7 +180,7 @@ class PolicyAcceptanceTest extends TestCase
     {
         User::factory()->count(2)->create();
 
-        $this->artisan('policy:announce', ['policy' => 'terms', '--dry-run' => true])->assertSuccessful();
+        $this->artisan('policy:announce', ['policies' => ['terms'], '--dry-run' => true])->assertSuccessful();
 
         Mail::assertNothingQueued();
         $this->assertSame(0, PolicyAnnouncement::count());

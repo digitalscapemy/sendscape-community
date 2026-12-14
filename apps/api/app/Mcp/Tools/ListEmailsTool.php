@@ -43,7 +43,7 @@ class ListEmailsTool extends Tool
             $context = $this->context();
             $q = $request->validate(EmailQuery::rules());
 
-            return Response::structured(EmailQuery::page($context->account, $q));
+            return Response::structured(EmailQuery::page($context->account, $q, $context->boundDomainId()));
         });
     }
 }

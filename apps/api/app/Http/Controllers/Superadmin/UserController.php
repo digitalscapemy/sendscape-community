@@ -323,24 +323,6 @@ class UserController extends Controller
         return 'admin.limits_changed';
     }
 
-    /**
-     * PATCH /superadmin/users/{user}/fast-lane - the account's API/SMTP sends
-     * are accepted at once and delivered by the `fastlane` queue workers
-     * (SendCore::FAST_LANE_QUEUE). Needs that worker service running, or the
-     * mail waits as `queued`.
-     */
-    public function fastLane(Request $request, User $user): JsonResponse
-    {
-        $data = $request->validate(['fast_lane' => ['required', 'boolean']]);
-
-        if ($data['fast_lane'] !== (bool) $user->fast_lane) {
-            $user->forceFill(['fast_lane' => $data['fast_lane']])->save();
-            app(SecurityLog::class)->record('admin.fast_lane_updated', $user, ['fast_lane' => $data['fast_lane']]);
-        }
-
-        return response()->json(['data' => $this->presentRow($user)]);
-    }
-
     public function pause(Request $request, User $user): JsonResponse
     {
         $data = $request->validate([
@@ -636,7 +618,8 @@ class UserController extends Controller
             'paused_at' => $user->paused_at?->toIso8601String(),
             'paused_source' => $user->paused_source,
             'paused_details' => $user->paused_details,
-            'fast_lane' => (bool) $user->fast_lane,
+            // Fast lane is per domain now (App\Services\FastLane).
+            'fast_lane_domains' => $user->domains()->whereNotNull('fast_lane_at')->count(),
             'suspended_at' => $user->suspended_at?->toIso8601String(),
             'suspended_reason' => $user->suspended_reason,
             'suspended_source' => $user->suspended_source,

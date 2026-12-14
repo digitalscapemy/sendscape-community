@@ -29,14 +29,14 @@ class EmailBatch
     public const MAX_MESSAGES = 100;
 
     /** Reasons about the account, not the message: the remainder is filled without sending. */
-    protected const ABORT_REASONS = ['account_paused', 'tenant_paused', 'sending_unavailable', 'quota_exceeded'];
+    protected const ABORT_REASONS = ['account_paused', 'tenant_paused', 'sending_unavailable', 'quota_exceeded', 'custom_limit_reached'];
 
     public function __construct(protected SendCore $core) {}
 
     /**
      * @return array{0: int, 1: array<string, mixed>} HTTP status and body
      */
-    public function run(User $user, ?ApiKey $key, mixed $items): array
+    public function run(User $user, ?ApiKey $key, mixed $items, string $channel = 'api'): array
     {
         if (! is_array($items) || $items === [] || ! array_is_list($items) || count($items) > self::MAX_MESSAGES) {
             $e = SendRejected::invalidBatch(self::MAX_MESSAGES);
@@ -85,6 +85,9 @@ class EmailBatch
         // 2. Send in order, one result per message.
         $results = [];
         $abort = null;
+        // A message that crashed may or may not have reached the provider:
+        // never let the batch be released for a retry after one.
+        $uncertain = false;
 
         foreach ($validated as $i => $data) {
             if ($abort !== null) {
@@ -95,13 +98,27 @@ class EmailBatch
 
             try {
                 $this->assertKeyMaySendFrom($key, $user, $data['from']);
-                $log = $this->core->send($user, $data, channel: 'api');
+                $log = $this->core->send($user, $data, channel: $channel);
                 $results[$i] = ['id' => $log->id, 'message_id' => $log->ses_message_id, 'status' => $log->status];
+                // Something went out: EnforceIdempotency must never release
+                // this key, whatever happens later in the request.
+                request()->attributes->set('idempotency.sent', true);
             } catch (SendRejected $e) {
                 $results[$i] = ['error' => $e->reason, 'message' => $e->getMessage()];
                 if (in_array($e->reason, self::ABORT_REASONS, true)) {
                     $abort = $results[$i];
                 }
+            } catch (\Throwable $e) {
+                // One message's crash must not abort the batch: the messages
+                // before it already went out, and an exception escaping here
+                // would release the Idempotency-Key so a client retry resends
+                // them. Recorded as this message's result; the rest carry on.
+                report($e);
+                $uncertain = true;
+                $results[$i] = [
+                    'error' => 'internal_error',
+                    'message' => 'An internal error interrupted this message. It may or may not have been sent; check GET /v1/emails before sending it again.',
+                ];
             }
         }
 
@@ -111,7 +128,7 @@ class EmailBatch
         // nothing to protect, so a retry with the same Idempotency-Key must
         // go through once the quota resets. A PARTIAL batch stays stored -
         // releasing it would resend the messages that were delivered.
-        if ($abort !== null && collect($results)->every(fn ($r) => isset($r['error']))) {
+        if ($abort !== null && ! $uncertain && collect($results)->every(fn ($r) => isset($r['error']))) {
             request()->attributes->set('idempotency.retryable', true);
         }
 

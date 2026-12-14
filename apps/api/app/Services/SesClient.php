@@ -33,6 +33,14 @@ class SesClient implements MailTransport
     /** The AWS region this instance talks to; null = the default region. */
     protected ?string $region = null;
 
+    /**
+     * Another AWS account's keys (forAccount()); null = the env keys
+     * (services.ses.key / secret), i.e. the main account.
+     *
+     * @var array{key: string, secret: string}|null
+     */
+    protected ?array $credentials = null;
+
     public function __construct(?string $region = null)
     {
         $this->region = $region;
@@ -84,15 +92,40 @@ class SesClient implements MailTransport
         return $clone;
     }
 
+    /**
+     * This client using a Superadmin > SES accounts row's keys. An account
+     * that uses the env keys (the main one) returns this same instance.
+     */
+    public function forAccount(\App\Models\SesAccount $account): static
+    {
+        $credentials = $account->credentials();
+        if ($credentials === null) {
+            return $this;
+        }
+
+        $clone = clone $this;
+        $clone->credentials = $credentials;
+        $clone->client = null;
+        $clone->v1Client = null;
+
+        return $clone;
+    }
+
+    /** @return array{key: mixed, secret: mixed} */
+    protected function credentialsForSdk(): array
+    {
+        return $this->credentials ?? [
+            'key' => config('services.ses.key'),
+            'secret' => config('services.ses.secret'),
+        ];
+    }
+
     protected function client(): SesV2Client
     {
         return $this->client ??= new SesV2Client([
             'version' => 'latest',
             'region' => $this->region(),
-            'credentials' => [
-                'key' => config('services.ses.key'),
-                'secret' => config('services.ses.secret'),
-            ],
+            'credentials' => $this->credentialsForSdk(),
         ]);
     }
 
@@ -101,10 +134,7 @@ class SesClient implements MailTransport
         return $this->v1Client ??= new \Aws\Ses\SesClient([
             'version' => 'latest',
             'region' => $this->region(),
-            'credentials' => [
-                'key' => config('services.ses.key'),
-                'secret' => config('services.ses.secret'),
-            ],
+            'credentials' => $this->credentialsForSdk(),
         ]);
     }
 
@@ -343,6 +373,28 @@ class SesClient implements MailTransport
     public function getTenantSendingStatus(string $tenantName): ?string
     {
         return $this->getTenant($tenantName)['sending_status'] ?? null;
+    }
+
+    /**
+     * The whole SES account picture in this client's region (GetAccount):
+     * enforcement status, production access, whether sending is on, and the
+     * quota. Throws on any AWS error - the caller decides what that means.
+     * IAM: ses:GetAccount.
+     *
+     * @return array{enforcement: ?string, production: bool, sending_enabled: bool, max_send_rate: ?float, max_24h_send: ?float, sent_24h: ?float}
+     */
+    public function accountSnapshot(): array
+    {
+        $r = $this->client()->getAccount();
+
+        return [
+            'enforcement' => $r['EnforcementStatus'] ?? null,
+            'production' => (bool) ($r['ProductionAccessEnabled'] ?? false),
+            'sending_enabled' => (bool) ($r['SendingEnabled'] ?? false),
+            'max_send_rate' => isset($r['SendQuota']['MaxSendRate']) ? (float) $r['SendQuota']['MaxSendRate'] : null,
+            'max_24h_send' => isset($r['SendQuota']['Max24HourSend']) ? (float) $r['SendQuota']['Max24HourSend'] : null,
+            'sent_24h' => isset($r['SendQuota']['SentLast24Hours']) ? (float) $r['SendQuota']['SentLast24Hours'] : null,
+        ];
     }
 
     /**

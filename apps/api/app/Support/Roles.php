@@ -53,6 +53,9 @@ class Roles
     protected const ABILITIES = [
         'account.read' => [self::OWNER, self::ADMIN, self::MEMBER, self::VIEWER],
         'domains.write' => [self::OWNER, self::ADMIN],
+        // Confirming an announced policy change binds the account, so only the
+        // people who can agree to the policies (adding a domain) may do it.
+        'policies.acknowledge' => [self::OWNER, self::ADMIN],
         'keys.read' => [self::OWNER, self::ADMIN],
         'keys.write' => [self::OWNER, self::ADMIN],
         // An endpoint receives the account's mail events forever and survives

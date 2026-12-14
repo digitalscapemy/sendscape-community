@@ -22,9 +22,6 @@ class IntegrationsApiTest extends TestCase
             'services.google.client_id' => null,
             'services.google.client_secret' => null,
             'services.google.redirect' => null,
-            'services.chip.brand_id' => null,
-            'services.chip.secret_key' => null,
-            'services.chip.webhook_public_key' => null,
         ]);
     }
 

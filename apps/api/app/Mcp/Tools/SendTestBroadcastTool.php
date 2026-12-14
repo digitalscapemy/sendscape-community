@@ -7,7 +7,11 @@ use App\Mcp\Concerns\ActsForAccount;
 use App\Mcp\Concerns\CallsDashboard;
 use App\Mcp\Concerns\HandlesToolErrors;
 use App\Mcp\ToolException;
+use App\Models\User;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Http\Request as HttpRequest;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -41,8 +45,14 @@ class SendTestBroadcastTool extends Tool
             $context = $this->context();
             $broadcast = $context->account->broadcasts()->findOrFail((int) $request->get('broadcast_id'));
 
-            // The dashboard route's throttle:broadcast-test, sharing its buckets.
-            $limits = ['broadcast-test-min:'.$context->actor->id => [6, 60], 'broadcast-test-hour:'.$context->actor->id => [30, 3600]];
+            // The dashboard route's throttle:broadcast-test, in the SAME
+            // buckets: its own limits, keyed the way ThrottleRequests keys a
+            // named limiter (md5(name.key)), for the same person - so MCP and
+            // the dashboard together never get more than one cap.
+            $limits = [];
+            foreach (self::dashboardLimits($context->actor) as $limit) {
+                $limits[md5(self::LIMITER.$limit->key)] = [$limit->maxAttempts, $limit->decaySeconds];
+            }
             foreach ($limits as $key => [$max, $decay]) {
                 if (RateLimiter::tooManyAttempts($key, $max)) {
                     throw new ToolException('Too many test sends - try again in '.RateLimiter::availableIn($key).' seconds.');
@@ -57,5 +67,30 @@ class SendTestBroadcastTool extends Tool
 
             return Response::structured($body['data']);
         });
+    }
+
+    /** The named limiter on POST /broadcasts/{id}/test (AppServiceProvider). */
+    public const LIMITER = 'broadcast-test';
+
+    /**
+     * The dashboard limiter's limits for this person, read from the limiter
+     * itself so a change to its numbers or keys reaches MCP too.
+     *
+     * @return list<Limit>
+     */
+    public static function dashboardLimits(User $actor): array
+    {
+        $resolve = RateLimiter::limiter(self::LIMITER);
+        if ($resolve === null) {
+            return [
+                Limit::perMinute(6)->by('broadcast-test-min:'.$actor->id),
+                Limit::perHour(30)->by('broadcast-test-hour:'.$actor->id),
+            ];
+        }
+
+        $request = HttpRequest::create('/', 'POST');
+        $request->setUserResolver(fn () => $actor);
+
+        return array_values(array_filter(Arr::wrap($resolve($request)), fn ($l) => $l instanceof Limit));
     }
 }

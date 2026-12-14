@@ -63,12 +63,32 @@ class SesRegions
         return $region !== null && (isset(self::all()[$region]) || $region === self::default());
     }
 
-    /** @return array<int, string> Regions that accept new domains, default first. */
+    /**
+     * Regions that accept new domains, default first: SES_REGIONS_ENABLED,
+     * then the Superadmin > Regions switches on top (they win). The default
+     * region always stays on - it is where a domain goes when nothing else is.
+     *
+     * @return array<int, string>
+     */
     public static function enabled(): array
     {
-        $enabled = array_values(array_unique(array_merge([self::default()], (array) config('ses_regions.enabled', []))));
+        $enabled = (array) config('ses_regions.enabled', []);
+
+        foreach (app(\App\Services\RegionConfig::class)->newDomainOverrides() as $region => $on) {
+            $enabled = $on
+                ? array_merge($enabled, [$region])
+                : array_values(array_diff($enabled, [$region]));
+        }
+
+        $enabled = array_values(array_unique(array_merge([self::default()], $enabled)));
 
         return array_values(array_filter($enabled, fn (string $r) => self::exists($r)));
+    }
+
+    /** Whether SES_REGIONS_ENABLED alone (no operator switch) offers $region. */
+    public static function enabledByEnv(string $region): bool
+    {
+        return $region === self::default() || in_array($region, (array) config('ses_regions.enabled', []), true);
     }
 
     public static function isEnabled(?string $region): bool

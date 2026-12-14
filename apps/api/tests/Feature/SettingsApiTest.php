@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Contracts\QuotaPolicy;
 use App\Models\User;
+use App\Support\DashboardToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\Sanctum;
@@ -125,14 +126,47 @@ class SettingsApiTest extends TestCase
     public function test_google_only_account_sets_password_without_current(): void
     {
         $user = $this->googleOnlyUser();
-        Sanctum::actingAs($user);
+        // A real token minted just now = a fresh provider sign-in.
+        $token = $user->createToken('dashboard')->plainTextToken;
 
-        $this->putJson('/api/settings/password', [
+        $this->withToken($token)->putJson('/api/settings/password', [
             'password' => 'first-password',
             'password_confirmation' => 'first-password',
         ])->assertOk()->assertJsonPath('data.has_password', true);
 
         $this->assertTrue(Hash::check('first-password', $user->refresh()->password));
+    }
+
+    /**
+     * A first password is a new way in. A session that is not a fresh
+     * provider sign-in (long-lived, or stolen) must not be able to add one.
+     */
+    public function test_google_only_account_needs_a_fresh_sign_in_to_set_a_first_password(): void
+    {
+        $user = $this->googleOnlyUser();
+        $token = $user->createToken('dashboard')->plainTextToken;
+
+        $this->travel(DashboardToken::RECENT_SIGNIN_MINUTES + 1)->minutes();
+
+        $this->withToken($token)->putJson('/api/settings/password', [
+            'password' => 'first-password',
+            'password_confirmation' => 'first-password',
+        ])->assertForbidden()->assertJsonPath('message', fn ($m) => str_contains($m, 'sign in again'));
+
+        $this->assertNull($user->refresh()->password);
+    }
+
+    public function test_a_session_without_a_stored_token_cannot_set_a_first_password(): void
+    {
+        $user = $this->googleOnlyUser();
+        Sanctum::actingAs($user);
+
+        $this->putJson('/api/settings/password', [
+            'password' => 'first-password',
+            'password_confirmation' => 'first-password',
+        ])->assertForbidden();
+
+        $this->assertNull($user->refresh()->password);
     }
 
     public function test_password_change_revokes_other_tokens_but_keeps_current(): void

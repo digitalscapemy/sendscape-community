@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\FastLane;
 use App\Support\RestrictionReasons;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -28,6 +29,25 @@ class AccountRestriction extends Model
     public const BLOCKING = [self::PAUSE, self::SUSPEND];
 
     protected $fillable = [];
+
+    protected static function booted(): void
+    {
+        // Fast lane is reviewed trust: any review, pause or suspension - from
+        // whichever rail - takes it off every domain of the account. Never
+        // lets a mail or audit failure break the restriction itself.
+        static::created(function (AccountRestriction $r) {
+            if ($r->user) {
+                rescue(fn () => app(FastLane::class)->revokeAllFor(
+                    $r->user,
+                    match ($r->type) {
+                        self::REVIEW => 'Your account went under review.',
+                        self::PAUSE => 'Sending was paused on your account.',
+                        default => 'Your account was suspended.',
+                    },
+                ), null, true);
+            }
+        });
+    }
 
     protected function casts(): array
     {

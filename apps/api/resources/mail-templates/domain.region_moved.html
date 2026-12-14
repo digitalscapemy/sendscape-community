@@ -1,0 +1,10 @@
+[eyebrow]Action needed[/eyebrow]
+<h1>Update the DNS records for {{domain}}</h1>
+<p>Hi {{user_name|there}},</p>
+<p>We moved <strong>{{domain}}</strong> from our {{from_region}} sending region to {{to_region}}, so your mail keeps flowing. Your API keys, SMTP credentials and settings have not changed.</p>
+
+[callout tone="warning"]Sending from {{domain}} resumes once its new DKIM and sender-branding records are live. Replace the old ones with the records shown on the domain page. On Cloudflare, press Auto configure there and it is done in one click.[/callout]
+
+[button url="{{domain_url}}"]See the new records[/button]
+
+[muted]We check automatically and switch sending back on within minutes of the records being found. Reply to this email if you would like us to help.[/muted]

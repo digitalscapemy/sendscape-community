@@ -17,6 +17,10 @@ Merge tags work in the subject and the body:
 
 Contact values are HTML-escaped in the body. An unknown tag with no fallback renders as nothing, never as raw braces.
 
+A merge tag cannot decide where a link goes: a broadcast with a tag in a link or image address (`href`, `src`, a bare URL in the text) before the domain, such as `<a href="{{lit:url}}">` or `https://{{lit:shop}}.example.com`, is refused when it is sent or scheduled (`422`). `{{lit:unsubscribe_url}}` and tags after `mailto:` / `tel:` are fine. Write the full address and put the tag after the domain instead: `https://yourshop.com/?id={{lit:id}}`.
+
+The from address must be on the broadcast's verified sending domain; otherwise sending fails with `from_domain_mismatch`.
+
 ## Unsubscribe
 
 Every broadcast carries an unsubscribe footer link and the RFC 8058 one-click `List-Unsubscribe` header that Gmail and Yahoo require from bulk senders - nothing to configure. Unsubscribed contacts are skipped by later broadcasts but still receive transactional email: unsubscribes and the suppression list are separate. A spam complaint on a broadcast unsubscribes the contact as well. Deleting and re-importing an unsubscribed contact does not resubscribe them.
@@ -32,3 +36,5 @@ The free marketing tier sends up to {{FREE_BROADCASTS}} broadcast emails a month
 ## Delivery and reputation
 
 Broadcasts go only to subscribed contacts, deduplicated across groups, and are sent in the background at a safe pace. Each recipient gets their own send-log row (channel `broadcast`), so statuses and webhooks work exactly as for transactional email. Bounces and complaints from broadcasts count toward the same account bounce and complaint rates (see `references/limits.md`).
+
+Every broadcast goes out in waves: 50 recipients, then 100, 200, 1,000 and 5,000, then the rest. After each wave sending waits until most of that mail has a final status (at least 2 minutes, at most 15), then checks the bounces and complaints so far. A clean list carries on automatically; a 50,000-recipient broadcast typically finishes in one to two hours. If the first waves bounce or draw complaints well above a healthy list (for example 5 or more hard bounces in the first 50), the broadcast **pauses**: the remaining recipients stay queued, the account goes under review, and you can resume it from the broadcast page after checking the list (the waves start again from 50) or stop the rest.

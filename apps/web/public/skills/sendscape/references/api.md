@@ -10,7 +10,7 @@ The send endpoint accepts up to 600 requests per minute per account (10/s), the 
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| from | string | Yes | Sender address, either "Acme <hello@yourdomain.com>" or a bare address. The domain must be verified on your account; a verified parent domain also covers its subdomains. onboarding@sendscape.ai is accepted only when every recipient is a sandbox address. |
+| from | string | Yes | Exactly one sender address, either "Acme <hello@yourdomain.com>" or a bare address. Quote a display name that contains a comma: "Acme, Inc" <hello@yourdomain.com>. The domain must be verified on your account; a verified parent domain also covers its subdomains. onboarding@sendscape.ai is accepted only when every recipient is a sandbox address. |
 | to | string \| array | Yes | A single recipient, or an array of addresses. Everyone listed gets the same email and can see each other in the To field - to send each person a private copy, make one request per recipient. to + cc + bcc together may not exceed 50, and every recipient counts once against your quota (one email to 10 addresses uses 10). |
 | cc | string \| array | No | Carbon-copy recipients. Same cap and suppression rules as to. |
 | bcc | string \| array | No | Blind-copy recipients - never visible to the others. Same cap and suppression rules. |
@@ -286,7 +286,9 @@ Sandbox and real recipients cannot be mixed in one message (`sandbox_mixed_recip
 | full_access (default) | Yes | Yes | Every key created before permissions existed. |
 | sending_access | Yes | No | Read endpoints answer 403 insufficient_scope. Embed this one in apps that only send. |
 
-A key can also be bound to one sending domain when it is created: it may then send only from that domain or its subdomains, and answers `403 key_domain_mismatch` otherwise. A bound key whose domain is deleted stops working - it never becomes wider.
+A key can also be bound to one sending domain when it is created: it may then send only from that domain or its subdomains, and answers `403 key_domain_mismatch` otherwise. It also reads only its own domain's mail (`GET /v1/emails` and received email list just that domain; another domain's email is `404`), and account-wide endpoints answer `403 key_domain_bound`: `POST /v1/events/send`, `/v1/events`, `/v1/automations` and `PUT /v1/account/limit/custom` (plus `/enable`). A bound key whose domain is deleted stops working - it never becomes wider.
+
+The `from` field must be exactly one mailbox: `you@yourdomain.com` or `Name <you@yourdomain.com>`. A list such as `a@x.com,b@y.com` is refused with a `422` field error on `from` (`invalid_from` in other channels). Quote a display name that contains a comma or other punctuation: `"Acme, Inc" <you@yourdomain.com>`.
 
 ## Errors
 
@@ -299,8 +301,12 @@ Errors use a consistent envelope: an `error` machine code plus a human-readable 
 | 401 | expired_api_key | The key passed its expiry date. Create a new one. |
 | 403 | insufficient_scope | A sending-only key was used on a read endpoint. Use a full-access key. |
 | 403 | key_domain_mismatch | The key is bound to a different sending domain than the from address. |
+| 403 | key_domain_bound | A key bound to one domain called an account-wide endpoint: POST /v1/events/send, /v1/automations, /v1/events or changing the custom sending limit. Use an unbound key. |
+| 403 | custom_limit_dashboard_only | An API key tried to raise or remove the custom sending limit, or re-enable sending past it. Keys can only add or lower it; do the rest in the dashboard. |
 | 422 | (validation) | A field failed validation. Standard envelope with "message" and per-field "errors". |
 | 422 | missing_body | Neither html nor text was provided. |
+| 422 | invalid_from | from is not exactly one email address (for example a comma-separated list). Use you@yourdomain.com or Name <you@yourdomain.com>, and quote a display name that contains a comma: "Acme, Inc" <you@yourdomain.com>. POST /v1/emails reports this as a field error on from. |
+| 422 | from_domain_mismatch | The from address of a broadcast (or automation email) is not on the verified sending domain it was checked against. Pick a from address on that domain. |
 | 422 | domain_not_verified | The from domain is not verified on your account. |
 | 422 | recipient_suppressed | A recipient is on your suppression list. |
 | 422 | too_many_recipients | More than 50 recipients (to + cc + bcc) in one message. |
@@ -320,11 +326,13 @@ Errors use a consistent envelope: an `error` machine code plus a human-readable 
 | 403 | account_paused | Your account is paused and cannot send. |
 | 403 | account_suspended | The account has been suspended. Contact support. |
 | 403 | tenant_paused | The mail provider paused this account for reputation. Contact support. |
+| 403 | domain_disabled | Sending from this domain is stopped because its own bounce or complaint rate went over the limit. Contact support to re-enable it. |
 | 404 | not_found | No email with that id on your account. |
 | 405 | method_not_allowed | The endpoint exists but does not accept that HTTP method. |
 | 409 | idempotency_in_progress | A request with the same Idempotency-Key is still being processed. Retry shortly. |
 | 413 | payload_too_large | The request body is over the size limit (about 15 MB). |
-| 429 | quota_exceeded | Your daily or monthly sending quota has been reached. Retry after it resets. |
+| 429 | quota_exceeded | Your daily or monthly sending quota (or its pay-as-you-go cap) has been reached. Retry after it resets. |
+| 429 | custom_limit_reached | Your own custom sending limit for this period was reached. Re-enable sending or raise the limit. |
 | 429 | rate_limited | Too many requests in a minute (600 sends, 20 batches, 300 reads). Retry after the Retry-After header. |
 | 502 | provider_error | The mail provider could not send the message. Your quota is refunded - safe to retry. |
 | 503 | sending_unavailable | Sending from this region is temporarily unavailable, for a reason unrelated to your account. Your quota is refunded - safe to retry later. |

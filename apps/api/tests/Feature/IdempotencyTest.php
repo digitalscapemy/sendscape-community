@@ -126,7 +126,12 @@ class IdempotencyTest extends TestCase
         IdempotencyKey::query()->update(['updated_at' => now()->subSeconds(130)]);
         $this->send($this->payload(), 'busy')->assertStatus(409);
 
+        // M18: a stalled-but-live request (slow attachment fetch, busy
+        // provider) at 4 minutes still owns the key; only past 15 it is stale.
         IdempotencyKey::query()->update(['updated_at' => now()->subMinutes(4)]);
+        $this->send($this->payload(), 'busy')->assertStatus(409);
+
+        IdempotencyKey::query()->update(['updated_at' => now()->subMinutes(16)]);
 
         $this->send($this->payload(), 'busy')->assertStatus(202);
         $this->assertSame(1, $this->ses->calls);

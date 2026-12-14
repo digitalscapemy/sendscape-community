@@ -73,6 +73,14 @@ return Application::configure(basePath: dirname(__DIR__))
         // Defensive response headers on every API response (both routes/api.php
         // and routes/public.php run through the 'api' group).
         $middleware->appendToGroup('api', SecurityHeaders::class);
+        // Quota + IETF rate-limit headers on POST /v1/emails(/batch). In the
+        // group so it wraps the route's throttle and sees its headers.
+        $middleware->appendToGroup('api', \App\Http\Middleware\SendingQuotaHeaders::class);
+        // The priority list would otherwise run throttle OUTSIDE it.
+        $middleware->prependToPriorityList(
+            before: \Illuminate\Routing\Middleware\ThrottleRequests::class,
+            prepend: \App\Http\Middleware\SendingQuotaHeaders::class,
+        );
         // The OAuth consent screen and other HTML pages must never be framed.
         $middleware->appendToGroup('web', DenyFraming::class);
 
@@ -84,6 +92,15 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(
             before: AuthenticatesRequests::class,
             prepend: AddWwwAuthenticateHeader::class,
+        );
+
+        // Operator API tokens (sa_...) for the local admin MCP: a no-op without
+        // an sa_ bearer; with one it signs the owner in on the sanctum guard,
+        // so it must run before Authenticate.
+        $middleware->appendToGroup('api', \App\Http\Middleware\AuthenticateSuperadminToken::class);
+        $middleware->prependToPriorityList(
+            before: AuthenticatesRequests::class,
+            prepend: \App\Http\Middleware\AuthenticateSuperadminToken::class,
         );
 
         $middleware->alias([

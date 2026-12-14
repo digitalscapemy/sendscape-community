@@ -13,14 +13,14 @@ use App\Services\EmailVerification;
 use App\Services\PolicyAcceptances;
 use App\Services\SecurityLog;
 use App\Services\SocialAuthConfig;
-use App\Support\DashboardToken;
 use App\Support\Signups;
-use App\Support\TwoFactorChallenge;
+use App\Support\SocialExchange;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
+use Laravel\Socialite\Contracts\User as SocialiteUser;
 
 /**
  * The OAuth sign-in flow shared by every provider (Google, GitHub).
@@ -43,6 +43,18 @@ abstract class SocialAuthController extends Controller
     }
 
     /**
+     * The provider's address, but only when the provider vouches that its
+     * owner proved it. Matching or creating an account on an UNVERIFIED
+     * address is an account takeover: anyone can type someone else's email
+     * into a provider account. Fails closed - a provider that does not
+     * override this never matches or creates by email at all.
+     */
+    protected function verifiedEmail(SocialiteUser $social): ?string
+    {
+        return null;
+    }
+
+    /**
      * Redirect the browser to the provider's consent screen (stateless API
      * flow). 404 when the integration is off - the feature simply is not
      * offered.
@@ -50,6 +62,16 @@ abstract class SocialAuthController extends Controller
     public function redirect(Request $request): JsonResponse
     {
         abort_unless($this->config->available(), 404, ucfirst($this->key()).' sign-in is not enabled.');
+
+        // A random value the SPA generated and kept in sessionStorage. Its
+        // hash rides in the encrypted state, and the one-time code the
+        // callback hands back is only redeemable together with it - so a
+        // callback URL from someone else's flow cannot sign this browser in
+        // (login CSRF). See SocialExchange.
+        $nonce = $request->query('nonce');
+        if (! is_string($nonce) || ! preg_match(SocialExchange::NONCE_PATTERN, $nonce)) {
+            return response()->json(['message' => 'Reload the page and try again.'], 422);
+        }
 
         $provider = $this->config->provider()->stateless();
 
@@ -68,9 +90,12 @@ abstract class SocialAuthController extends Controller
         // page cannot be a back door into signup.
         $signup = $request->query('intent') === 'signup';
 
-        if ($state = $this->packReferralState($request->query('ref'), $request->query('promo'), $request->query('attr'), $signup)) {
-            $provider = $provider->with(['state' => $state]);
+        $state = $this->packReferralState($request->query('ref'), $request->query('promo'), $request->query('attr'), $signup, $nonce);
+        if (! $state) {
+            return response()->json(['message' => 'Sign-in is temporarily unavailable. Try again shortly.'], 503);
         }
+
+        $provider = $provider->with(['state' => $state]);
 
         $url = $provider->redirect()->getTargetUrl();
 
@@ -78,8 +103,9 @@ abstract class SocialAuthController extends Controller
     }
 
     /**
-     * Handle the provider's callback: find or create the user, issue a
-     * dashboard token, and bounce back to the SPA with it.
+     * Handle the provider's callback: find or create the user, then bounce
+     * back to the SPA with a one-time exchange code (never a token - see
+     * SocialExchange).
      */
     public function callback(Request $request): RedirectResponse
     {
@@ -93,8 +119,16 @@ abstract class SocialAuthController extends Controller
             return redirect()->away("{$frontend}/login?error={$key}-unavailable");
         }
 
+        // The state is mandatory: it carries the nonce that binds this flow
+        // to the browser that started it. Missing, forged or older than
+        // 15 minutes = start again (checked before the provider round trip).
+        $state = $this->unpackState($request->query('state'));
+        if ($state['nonce'] === null) {
+            return redirect()->away("{$frontend}/login?error=session-expired");
+        }
+
         $social = $this->config->provider()->stateless()->user();
-        $email = $social->getEmail();
+        $email = $this->verifiedEmail($social);
 
         // Match on the strong identifier (the provider's account id) first -
         // this is always a safe login for a returning user.
@@ -103,8 +137,9 @@ abstract class SocialAuthController extends Controller
         // GitHub hands back null when the account has no primary, VERIFIED
         // address. Without one there is nothing safe to create or match an
         // account on, so only a returning id match may continue.
+        // Google says so outright when the address is unverified.
         if (! $user && ! $email) {
-            return redirect()->away("{$frontend}/login?error=email-missing");
+            return redirect()->away("{$frontend}/login?error=".($social->getEmail() ? 'email-unverified' : 'email-missing'));
         }
 
         // A banned address may neither create an account nor adopt one. Checked
@@ -142,8 +177,6 @@ abstract class SocialAuthController extends Controller
                 if (User::where('email_canonical', EmailBans::normalize($email))->exists()) {
                     return redirect()->away("{$frontend}/login?error=email-in-use");
                 }
-
-                $state = $this->unpackState($request->query('state'));
 
                 // No account yet and the person came from the login page:
                 // send them to create one instead of silently signing them up.
@@ -209,23 +242,11 @@ abstract class SocialAuthController extends Controller
             }
         }
 
-        // Suspended accounts sign in to limited mode (health + appeals only),
-        // same as the password form - see AuthController::login.
+        // Signing in (2FA, ledger, token) happens when the SPA redeems the
+        // code - SocialExchangeController - in the browser holding the nonce.
+        $code = SocialExchange::issue($user, $state['nonce'], $key, $isNew ?? false);
 
-        // 2FA has to hold here too, or this route IS the bypass: an attacker
-        // with a compromised provider session would walk straight past it.
-        if ($user->hasTwoFactor()) {
-            $challenge = TwoFactorChallenge::issue($user);
-
-            return redirect()->away("{$frontend}/auth/callback?challenge={$challenge}");
-        }
-
-        app(SecurityLog::class)->record('auth.login', $user, ['via' => $key], $user);
-        $user->stampLogin($request->ip());
-
-        $token = DashboardToken::mint($user);
-
-        return redirect()->away("{$frontend}/auth/callback?token={$token}".(($isNew ?? false) ? '&new=1' : ''));
+        return redirect()->away("{$frontend}/auth/callback?code={$code}");
     }
 
     /**
@@ -234,7 +255,7 @@ abstract class SocialAuthController extends Controller
      * before we trust it) and the timestamp bounds replay of a leaked
      * consent URL.
      */
-    protected function packReferralState(?string $ref, ?string $promo = null, mixed $attr = null, bool $signup = false): ?string
+    protected function packReferralState(?string $ref, ?string $promo = null, mixed $attr = null, bool $signup = false, ?string $nonce = null): ?string
     {
         // Bounded only: the AccountRegistered listeners normalise and
         // sanitise each hint on the way back (and refuse junk silently).
@@ -242,12 +263,12 @@ abstract class SocialAuthController extends Controller
         $promo = self::boundedHint($promo, 64);
         $attr = self::boundedHint($attr, 3000);
 
-        if ($code === null && $promo === null && $attr === null && ! $signup) {
+        if ($code === null && $promo === null && $attr === null && ! $signup && $nonce === null) {
             return null;
         }
 
         try {
-            return Crypt::encryptString(json_encode(array_filter(['ref' => $code, 'promo' => $promo, 'attr' => $attr ?: null, 'signup' => $signup ?: null]) + ['at' => now()->timestamp]));
+            return Crypt::encryptString(json_encode(array_filter(['ref' => $code, 'promo' => $promo, 'attr' => $attr ?: null, 'signup' => $signup ?: null, 'nonce' => $nonce !== null ? SocialExchange::hashNonce($nonce) : null]) + ['at' => now()->timestamp]));
         } catch (\Throwable $e) {
             // A referral tag is never worth failing sign-in over.
             Log::warning('affiliate: could not pack referral state', ['error' => $e->getMessage()]);
@@ -259,11 +280,13 @@ abstract class SocialAuthController extends Controller
     /**
      * Nulls for anything absent, tampered with, or older than 15 min.
      *
-     * @return array{ref: ?string, promo: ?string, attr: string|array|null, signup: bool}
+     * `nonce` is the HASH of the SPA's nonce, null when absent.
+     *
+     * @return array{ref: ?string, promo: ?string, attr: string|array|null, signup: bool, nonce: ?string}
      */
     protected function unpackState(?string $state): array
     {
-        $none = ['ref' => null, 'promo' => null, 'attr' => null, 'signup' => false];
+        $none = ['ref' => null, 'promo' => null, 'attr' => null, 'signup' => false, 'nonce' => null];
 
         if (! $state) {
             return $none;
@@ -285,6 +308,7 @@ abstract class SocialAuthController extends Controller
             'promo' => isset($payload['promo']) ? (string) $payload['promo'] : null,
             'attr' => is_string($payload['attr'] ?? null) || is_array($payload['attr'] ?? null) ? $payload['attr'] : null,
             'signup' => ($payload['signup'] ?? false) === true,
+            'nonce' => is_string($payload['nonce'] ?? null) && $payload['nonce'] !== '' ? $payload['nonce'] : null,
         ];
     }
 

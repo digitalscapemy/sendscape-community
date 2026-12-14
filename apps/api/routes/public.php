@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AccountApiController;
 use App\Http\Controllers\Api\AutomationApiController;
 use App\Http\Controllers\Api\EmailBatchController;
 use App\Http\Controllers\Api\EmailController;
@@ -39,7 +40,9 @@ Route::middleware('api.key')->prefix('v1')->group(function () {
 
     // Events trigger automations. A sending-only key may send them (an event
     // is how an app causes mail), but only a full-access key manages them.
-    Route::post('/events/send', [AutomationApiController::class, 'sendEvent'])->middleware(['throttle:send', 'idempotency']);
+    // Never a domain-bound key: the automation an event starts carries its
+    // own From, which may be any of the account's domains (same rule as MCP).
+    Route::post('/events/send', [AutomationApiController::class, 'sendEvent'])->middleware(['api.scope:unbound', 'throttle:send', 'idempotency']);
 
     Route::middleware(['api.scope:full,unbound', 'throttle:emails-read'])->group(function () {
         Route::get('/events', [AutomationApiController::class, 'listEvents']);
@@ -58,6 +61,18 @@ Route::middleware('api.key')->prefix('v1')->group(function () {
 
     // Reads need a full-access key - a leaked sending-only key must not read the log.
     Route::middleware(['api.scope:full', 'throttle:emails-read'])->group(function () {
+        // Quotas and limits in one call (Resend's usage API).
+        Route::get('/usage', [AccountApiController::class, 'usage']);
+
+        // The account's own monthly sending cap (Mailgun's custom limit). It
+        // is account-wide, so a domain-bound key cannot touch it, and a key
+        // may only tighten it (see AccountApiController::setCustomLimit).
+        Route::get('/account/limit/custom', [AccountApiController::class, 'showCustomLimit']);
+        Route::middleware('api.scope:unbound')->group(function () {
+            Route::put('/account/limit/custom', [AccountApiController::class, 'setCustomLimit']);
+            Route::put('/account/limit/custom/enable', [AccountApiController::class, 'enableCustomLimit']);
+        });
+
         Route::get('/emails', [EmailController::class, 'index']);
         Route::get('/emails/{id}', [EmailController::class, 'show'])->whereNumber('id');
 

@@ -6,6 +6,7 @@ use App\Mcp\Concerns\ActsForAccount;
 use App\Mcp\Concerns\HandlesToolErrors;
 use App\Mcp\ToolException;
 use App\Services\EmailBatch;
+use App\Support\SendChannel;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -43,7 +44,7 @@ class SendBatchEmailsTool extends Tool
         return $this->runGuarded(function () use ($request, $batch) {
             $context = $this->context();
 
-            [$status, $body] = $batch->run($context->account, $context->apiKey, $request->get('emails'));
+            [$status, $body] = $batch->run($context->account, $context->apiKey, $request->get('emails'), SendChannel::MCP);
 
             if ($status >= 400) {
                 $detail = isset($body['errors']) ? ' '.json_encode($body['errors']) : '';

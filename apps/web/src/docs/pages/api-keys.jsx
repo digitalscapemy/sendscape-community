@@ -49,6 +49,13 @@ export default function ApiKeys() {
         to be verified yet when you create the key, so you can set things up while DNS propagates.
       </P>
       <P>
+        A bound key also sees only its own domain&apos;s mail: <Code>GET /v1/emails</Code> and the received-email
+        endpoints list only that domain, and another domain&apos;s email answers <Code>404</Code>. Account-wide actions
+        are out of its reach and return <Code>403 key_domain_bound</Code>: sending events (<Code>POST /v1/events/send</Code>),
+        managing automations and events, and changing the{' '}
+        <DocLink to="quotas" hash="custom-limit">custom sending limit</DocLink>. Use an unbound key for those.
+      </P>
+      <P>
         Binding is useful when several apps or clients share one account: each gets a key that can only send as its
         own domain.
       </P>
@@ -96,6 +103,7 @@ export default function ApiKeys() {
           ['401', 'expired_api_key', 'The key passed its expiry date. Create a new one.'],
           ['403', 'insufficient_scope', 'A sending-only key called a read endpoint. Use a full-access key.'],
           ['403', 'key_domain_mismatch', 'The from address is not on the domain the key is bound to.'],
+          ['403', 'key_domain_bound', 'A domain-bound key called an account-wide endpoint (events, automations, custom sending limit). Use an unbound key.'],
         ]}
       />
       <P>

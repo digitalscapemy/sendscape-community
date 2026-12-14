@@ -8,6 +8,7 @@ import { useAuth } from '../auth/AuthContext'
 import { Button, Card, PageHeader } from '../components/ui'
 import StatusPill from '../components/StatusPill'
 import QuotaBar from '../components/QuotaBar'
+import SendingControls from '../components/SendingControls'
 import LineChart from '../components/charts/LineChart'
 import LoadError from '../components/LoadError'
 import SkeletonGroup, { SkeletonList, SkeletonPageHeader } from '../components/Skeleton'
@@ -381,6 +382,8 @@ export default function Health() {
           </div>
         </Card>
       </div>
+
+      {!user?.is_suspended && <SendingControls canWrite={can('keys.write')} />}
 
       <Card className="mb-6 p-5">
         <h3 className="mb-3 text-sm font-medium text-text">Restriction history</h3>

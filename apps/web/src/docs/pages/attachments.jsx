@@ -228,8 +228,8 @@ export default function Attachments({ fromDomain }) {
       <Callout type="note">
         Sendscape does not keep attachment content that arrived as base64 or was downloaded from a path. Once the
         message is handed to the mail servers, the file bytes are gone - keep your own copy if you need to resend.
-        Files uploaded through the MCP server are the exception: attachments are deleted after 7 days, images stay
-        until you close the account.
+        Files uploaded through the MCP server are the exception: they are kept for 7 days so the assistant can attach
+        them, then deleted.
       </Callout>
     </>
   )

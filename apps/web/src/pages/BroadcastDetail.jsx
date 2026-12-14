@@ -166,6 +166,68 @@ function ScheduledView({ broadcast, reload }) {
   )
 }
 
+// Staged sending (backend StagedSending): big broadcasts go out in waves
+// and wait for each wave's bounces. Paused = the list looked dirty; the
+// customer resumes (waves restart from 50) or stops the rest.
+function StagingNotice({ broadcast, onChanged }) {
+  const s = broadcast.staging
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function act(action) {
+    setBusy(true)
+    setError('')
+    try {
+      await api.post(`/broadcasts/${broadcast.id}/${action}`)
+      onChanged()
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not do that. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (broadcast.status === 'paused') {
+    return (
+      <div className="mb-4 rounded-lg border border-danger/40 bg-danger-soft/40 px-4 py-3 text-sm">
+        <div className="font-medium text-danger">Sending paused after wave {s.wave}</div>
+        <p className="mt-1 text-text">
+          The first recipients bounced or complained more than a healthy list does, so the rest was held back to
+          protect your sending reputation. The addresses that bounced are already on your suppression list.
+        </p>
+        <p className="mt-1 text-muted">
+          {s.can_resume
+            ? 'Check where this list came from. Resume sends the rest in waves again, starting with 50.'
+            : 'This broadcast was already resumed and paused again. Contact support to send the rest, or stop it.'}
+        </p>
+        {error && <p className="mt-1 text-danger">{error}</p>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {s.can_resume && (
+            <Button size="sm" onClick={() => act('resume')} disabled={busy}>
+              Resume sending
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={() => act('stop')} disabled={busy}>
+            Stop the rest
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mb-4 flex items-start gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm text-muted">
+      {s.waiting && <Spinner className="mt-0.5 h-4 w-4 shrink-0" />}
+      <span>
+        {s.wave < s.waves
+          ? `Sending in waves to protect deliverability: wave ${s.wave} of ${s.waves}.`
+          : 'Sending the rest of the list.'}{' '}
+        {s.waiting && 'Waiting a few minutes for the results of the last wave before sending more.'}
+      </span>
+    </div>
+  )
+}
+
 function BroadcastResults({ broadcast, reload }) {
   const { user, account } = useAuth()
   const navigate = useNavigate()
@@ -237,6 +299,8 @@ function BroadcastResults({ broadcast, reload }) {
       {broadcast.error && (
         <div className="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{broadcast.error}</div>
       )}
+
+      {broadcast.staging && <StagingNotice broadcast={broadcast} onChanged={reload} />}
 
       {broadcast.status === 'sending' && broadcast.total_recipients === 0 && (
         <div className="mb-4 flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm text-muted">

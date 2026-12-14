@@ -20,8 +20,16 @@ trait EnforcesKeyDomain
             return;
         }
 
+        // Strict single-mailbox parse, the same one SendCore uses: a lenient
+        // parse let 'other@victim.com,me@bound.com' resolve to the bound
+        // domain. An unparseable From is refused by SendCore (invalid_from).
+        $address = $this->core->parseSender($from)[0];
+        if ($address === '') {
+            return;
+        }
+
         try {
-            $domain = $this->core->resolveVerifiedDomain($user, $this->core->parseAddress($from)[0]);
+            $domain = $this->core->resolveVerifiedDomain($user, $address);
         } catch (SendRejected) {
             // Unverified (or sandbox) From: SendCore produces and logs its own verdict.
             return;

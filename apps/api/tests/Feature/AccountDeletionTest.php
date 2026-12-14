@@ -17,12 +17,12 @@ use App\Models\Suppression;
 use App\Models\User;
 use App\Models\WebhookDelivery;
 use App\Models\WebhookEndpoint;
+use App\Services\AccountPurger;
 use App\Services\SesClient;
 use App\Support\AccountHooks;
 use App\Support\BaseAccountHook;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -326,6 +326,58 @@ class AccountDeletionTest extends TestCase
         $this->assertNull($user->google_id);
         $this->assertNull($user->avatar);
 
+    }
+
+    public function test_a_tombstone_keeps_no_ip_fingerprint_or_two_factor_secret(): void
+    {
+        $user = User::factory()->create(['email' => 'me@example.com', 'password' => 'secret123']);
+        $user->forceFill([
+            'signup_ip' => '203.0.113.7',
+            'signup_visitor' => str_repeat('f', 32),
+            'signup_attribution' => ['first' => ['referrer' => 'https://example.org/post']],
+            'last_login_ip' => '203.0.113.8',
+            'newsletter_consent_ip' => '203.0.113.9',
+            'email_verification_code' => 'code-hash',
+            'two_factor_secret' => 'JBSWY3DPEHPK3PXP',
+            'two_factor_recovery_codes' => ['aaaa-bbbb'],
+            'two_factor_confirmed_at' => now(),
+            'two_factor_last_timestep' => 123,
+            'country' => 'US',
+        ])->save();
+        $this->keepTombstone($user);
+
+        Sanctum::actingAs($user);
+        $this->deleteJson('/api/settings/account', [
+            'confirmation' => 'me@example.com',
+            'current_password' => 'secret123',
+        ])->assertOk();
+
+        $row = DB::table('users')->where('id', $user->id)->first();
+        $this->assertNotNull($row->purged_at);
+        foreach (['signup_ip', 'signup_visitor', 'signup_attribution', 'last_login_ip', 'newsletter_consent_ip',
+            'email_verification_code', 'two_factor_secret', 'two_factor_recovery_codes',
+            'two_factor_confirmed_at', 'two_factor_last_timestep'] as $column) {
+            $this->assertNull($row->{$column}, "{$column} survived the purge");
+        }
+        // Billing country stays: invoices on the tombstone are kept for tax.
+        $this->assertSame('US', $row->country);
+    }
+
+    public function test_purge_revokes_dashboard_tokens_and_web_sessions(): void
+    {
+        config(['session.driver' => 'database']);
+        $user = User::factory()->create(['email' => 'me@example.com', 'password' => 'secret123']);
+        $user->createToken('other-browser');
+        DB::table('sessions')->insert([
+            'id' => 'sess-1', 'user_id' => $user->id, 'ip_address' => '203.0.113.1',
+            'user_agent' => 'x', 'payload' => '', 'last_activity' => time(),
+        ]);
+        $this->keepTombstone($user);
+
+        app(AccountPurger::class)->purge($user);
+
+        $this->assertSame(0, DB::table('personal_access_tokens')->where('tokenable_id', $user->id)->count());
+        $this->assertSame(0, DB::table('sessions')->where('user_id', $user->id)->count());
     }
 
     public function test_purged_email_is_freed_and_tombstone_cannot_log_in(): void

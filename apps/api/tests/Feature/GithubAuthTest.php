@@ -100,9 +100,10 @@ class GithubAuthTest extends TestCase
         $this->configureViaDb();
         $this->mockProvider()
             ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('with')->andReturnSelf()
             ->shouldReceive('redirect')->andReturn(new RedirectResponse('https://github.com/login/oauth/authorize?fake=1'));
 
-        $this->getJson('/api/auth/github/redirect')
+        $this->getJson('/api/auth/github/redirect?nonce='.self::SOCIAL_NONCE)
             ->assertOk()
             ->assertJson(['url' => 'https://github.com/login/oauth/authorize?fake=1']);
     }
@@ -124,7 +125,8 @@ class GithubAuthTest extends TestCase
         $this->assertNull($user->password);
         $this->assertNull($user->email_verified_at);
         Mail::assertQueued(VerifyEmailMail::class, 1);
-        $this->assertStringStartsWith("{$this->frontend()}/auth/callback?token=", $location);
+        $this->assertStringStartsWith("{$this->frontend()}/auth/callback?code=", $location);
+        $this->exchangeSocialCode($location)->assertOk()->assertJsonPath('new', true)->assertJsonStructure(['token']);
     }
 
     public function test_returning_user_matches_on_github_id_even_after_an_email_change(): void
@@ -135,9 +137,9 @@ class GithubAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser(['email' => 'new@example.com']));
 
-        $location = $this->get('/api/auth/github/callback')->assertRedirect()->headers->get('Location');
+        $location = $this->get('/api/auth/github/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
 
-        $this->assertStringStartsWith("{$this->frontend()}/auth/callback?token=", $location);
+        $this->assertStringStartsWith("{$this->frontend()}/auth/callback?code=", $location);
         $this->assertSame(1, User::count());
         $this->assertSame('old@example.com', $existing->fresh()->email);
     }
@@ -151,7 +153,7 @@ class GithubAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser(['email' => null]));
 
-        $this->get('/api/auth/github/callback')
+        $this->get('/api/auth/github/callback'.$this->loginState())
             ->assertRedirect("{$this->frontend()}/login?error=email-missing");
 
         $this->assertSame(0, User::count());
@@ -165,9 +167,9 @@ class GithubAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser(['email' => null]));
 
-        $location = $this->get('/api/auth/github/callback')->assertRedirect()->headers->get('Location');
+        $location = $this->get('/api/auth/github/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
 
-        $this->assertStringStartsWith("{$this->frontend()}/auth/callback?token=", $location);
+        $this->assertStringStartsWith("{$this->frontend()}/auth/callback?code=", $location);
     }
 
     public function test_refuses_to_link_github_to_a_password_account(): void
@@ -178,7 +180,7 @@ class GithubAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
-        $this->get('/api/auth/github/callback')
+        $this->get('/api/auth/github/callback'.$this->loginState())
             ->assertRedirect("{$this->frontend()}/login?error=email-in-use");
 
         $this->assertNull($existing->fresh()->github_id);
@@ -198,7 +200,7 @@ class GithubAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
-        $this->get('/api/auth/github/callback')->assertRedirect();
+        $this->get('/api/auth/github/callback'.$this->loginState())->assertRedirect();
 
         $existing->refresh();
         $this->assertSame('583231', $existing->github_id);
@@ -217,7 +219,7 @@ class GithubAuthTest extends TestCase
 
         // Same as the password form: a session, which the API then limits to
         // health + appeals (EnsureNotSuspended everywhere else).
-        $location = $this->get('/api/auth/github/callback')->assertRedirect()->headers->get('Location');
+        $location = $this->get('/api/auth/github/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
         $this->assertStringNotContainsString('account-suspended', $location);
     }
 
@@ -252,5 +254,21 @@ class GithubAuthTest extends TestCase
             ->assertJsonMissing(['client_secret' => 'gh-secret']);
 
         $this->assertSame('gh-secret', Setting::get('github.client_secret'));
+    }
+
+    public function test_github_signs_in_on_the_primary_verified_email_socialite_resolves(): void
+    {
+        // Socialite swaps the profile email for /user/emails' primary+verified
+        // entry; that is the address the passwordless account is adopted on.
+        $existing = User::factory()->create(['email' => 'aina@example.com', 'password' => null]);
+        $this->configureViaDb();
+        $this->mockProvider()
+            ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('user')->andReturn($this->socialiteUser());
+
+        $location = $this->get('/api/auth/github/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
+
+        $this->assertSame('583231', $existing->fresh()->github_id);
+        $this->exchangeSocialCode($location)->assertOk()->assertJsonStructure(['token']);
     }
 }

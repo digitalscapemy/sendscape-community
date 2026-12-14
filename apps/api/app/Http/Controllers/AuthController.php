@@ -81,6 +81,31 @@ class AuthController extends Controller
 
     public function register(Request $request): JsonResponse
     {
+        // Anti-spam FIRST, on its own. One validate() call reports every
+        // failing field at once, so with the token in the same rule set a bot
+        // that never solved the challenge still learned "The email has already
+        // been taken" - a free account-enumeration oracle. Now nothing about the
+        // email is evaluated until the challenge has passed (and throttle:register
+        // has already run on the route). Validated once only: Turnstile tokens
+        // are single-use, so the main rule set below must not re-verify it.
+        //
+        // Known residual: a caller who DOES solve a challenge still sees the
+        // uniqueness error. Answering an existing email with a success-shaped
+        // response is not possible here - register returns a live token and the
+        // SPA signs straight in - so each probe costs one solved challenge and a
+        // throttle:register slot instead.
+        //
+        // The rules are swapped rather than the field being left `nullable`
+        // with the rule attached: `nullable` makes Laravel SKIP every following
+        // rule when the field is absent, which is exactly the case a bot sends.
+        $request->validate([
+            'turnstile_token' => Turnstile::configured()
+                ? ['required', 'string', new Turnstile($request->ip())]
+                : ['nullable', 'string'],
+        ], [
+            'turnstile_token.required' => 'Please complete the anti-spam check and try again.',
+        ]);
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['bail', 'required', 'email', 'max:255', 'unique:users,email', new NotDuplicateEmail, new NotDisposableEmail, new NotBlockedDomainEmail, new NotBannedEmail],
@@ -89,14 +114,6 @@ class AuthController extends Controller
             // Terms of Service + Acceptable Use Policy, actively ticked.
             // Recorded with version, IP and browser (PolicyAcceptances).
             'accept_terms' => ['required', 'accepted'],
-            // Anti-spam. The rules are swapped rather than the field being
-            // left `nullable` with the rule attached: `nullable` makes Laravel
-            // SKIP every following rule when the field is absent, which is
-            // exactly the case a bot sends. Required-when-configured is the
-            // only shape that cannot be walked past by omitting the field.
-            'turnstile_token' => Turnstile::configured()
-                ? ['required', 'string', new Turnstile($request->ip())]
-                : ['nullable', 'string'],
             // Optional and never enforced: a junk or expired code must not be
             // able to fail a registration, so this only bounds the length.
             'referral_code' => ['sometimes', 'nullable', 'string', 'max:32'],
@@ -112,7 +129,6 @@ class AuthController extends Controller
             // account just gets the dashboard's quota-timezone popup instead.
             'timezone' => ['sometimes', 'nullable', 'string', 'max:64'],
         ], [
-            'turnstile_token.required' => 'Please complete the anti-spam check and try again.',
             'accept_terms.required' => 'You must agree to the Terms of Service and Acceptable Use Policy.',
             'accept_terms.accepted' => 'You must agree to the Terms of Service and Acceptable Use Policy.',
         ]);
@@ -289,7 +305,13 @@ class AuthController extends Controller
             throw ValidationException::withMessages(['code' => 'That code is not valid.']);
         }
 
-        TwoFactorChallenge::forget($data['challenge']);
+        // Claim the challenge itself as well: pulled, not peeked-then-forgotten,
+        // so a second request that also got this far finds nothing to finish.
+        if (! TwoFactorChallenge::pull($data['challenge'])) {
+            throw ValidationException::withMessages([
+                'code' => 'That challenge has expired. Sign in again.',
+            ]);
+        }
         RateLimiter::clear($lockKey);
 
         // Same rule as the password path: a pause between challenge and code
@@ -310,21 +332,9 @@ class AuthController extends Controller
 
     protected function consumeTotp(User $user, string $code, TwoFactor $twoFactor): bool
     {
-        $step = $twoFactor->verify(
-            (string) $user->two_factor_secret,
-            $code,
-            // Replay guard: a code already accepted in this timestep is dead,
-            // even though it is still valid for the rest of its 30 seconds.
-            $user->two_factor_last_timestep
-        );
-
-        if ($step === null) {
-            return false;
-        }
-
-        $user->forceFill(['two_factor_last_timestep' => $step])->save();
-
-        return true;
+        // Atomic: a conditional update on the replay guard, so two requests
+        // racing with one code cannot both be accepted.
+        return app(TwoFactorCodes::class)->consumeTotp($user, $code, $twoFactor);
     }
 
     /**
@@ -473,7 +483,12 @@ class AuthController extends Controller
             'data' => $this->presentUser($user),
             'account' => $this->presentAccount($request->account(), $request->membership()),
             'accounts' => $this->presentAccountList($user),
-            'pending_invitations' => $this->pendingInvitations($user),
+            // Only to a PROVEN address. Anyone can register (or squat) an
+            // address an invitation was sent to; until the emailed code is
+            // entered, the account must not even learn which team invited it.
+            'pending_invitations' => $user->email_verified_at !== null
+                ? $this->pendingInvitations($user)
+                : [],
         ]);
     }
 

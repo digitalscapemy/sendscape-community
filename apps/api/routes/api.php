@@ -5,6 +5,7 @@ use App\Http\Controllers\AppealController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\AutomationController;
 use App\Http\Controllers\AutomationRunController;
+use App\Http\Controllers\BounceController;
 use App\Http\Controllers\BroadcastController;
 use App\Http\Controllers\ContactController;
 use App\Http\Controllers\ContactGroupController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\DomainBimiController;
 use App\Http\Controllers\DomainController;
 use App\Http\Controllers\DomainInboundController;
 use App\Http\Controllers\EventController;
+use App\Http\Controllers\FastLaneController;
 use App\Http\Controllers\GithubAuthController;
 use App\Http\Controllers\GoogleAuthController;
 use App\Http\Controllers\HealthController;
@@ -21,12 +23,15 @@ use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\McpConnectionController;
 use App\Http\Controllers\OverviewController;
 use App\Http\Controllers\PlatformUnsubscribeController;
+use App\Http\Controllers\PolicyNoticeController;
 use App\Http\Controllers\SecurityEventController;
 use App\Http\Controllers\SegmentController;
+use App\Http\Controllers\SendingControlsController;
 use App\Http\Controllers\SendLogController;
 use App\Http\Controllers\SessionController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\SmtpCredentialController;
+use App\Http\Controllers\SocialExchangeController;
 use App\Http\Controllers\StatsController;
 use App\Http\Controllers\Superadmin\AnnouncementController as SuperadminAnnouncementController;
 use App\Http\Controllers\Superadmin\AppealController as SuperadminAppealController;
@@ -38,10 +43,13 @@ use App\Http\Controllers\Superadmin\DisposableDomainController as SuperadminDisp
 use App\Http\Controllers\Superadmin\DomainCleanupController;
 use App\Http\Controllers\Superadmin\EmailMetricsController as SuperadminEmailMetricsController;
 use App\Http\Controllers\Superadmin\EmailTemplateController as SuperadminEmailTemplateController;
+use App\Http\Controllers\Superadmin\FastLaneRequestController;
 use App\Http\Controllers\Superadmin\IntegrationController as SuperadminIntegrationController;
 use App\Http\Controllers\Superadmin\PolicyController as SuperadminPolicyController;
 use App\Http\Controllers\Superadmin\RegionController;
 use App\Http\Controllers\Superadmin\SendLogController as SuperadminSendLogController;
+use App\Http\Controllers\Superadmin\SendStreamController as SuperadminSendStreamController;
+use App\Http\Controllers\Superadmin\SesAccountController;
 use App\Http\Controllers\Superadmin\StatsController as SuperadminStatsController;
 use App\Http\Controllers\Superadmin\SuppressionController as SuperadminSuppressionController;
 use App\Http\Controllers\Superadmin\UserController as SuperadminUserController;
@@ -91,6 +99,9 @@ Route::middleware('throttle:unsubscribe')->prefix('email-preferences')->group(fu
     Route::get('/{token}', [PlatformUnsubscribeController::class, 'show']);
     Route::post('/{token}', [PlatformUnsubscribeController::class, 'unsubscribe']);
     Route::match(['get', 'post'], '/{token}/one-click', [PlatformUnsubscribeController::class, 'oneClick']);
+    // Policy-update emails only (the link in that email): the dashboard
+    // notice tells the account instead.
+    Route::post('/{token}/policy-updates', [PlatformUnsubscribeController::class, 'stopPolicyUpdates']);
 });
 
 /*
@@ -121,6 +132,9 @@ Route::prefix('auth')->group(function () {
     Route::get('/google/callback', [GoogleAuthController::class, 'callback'])->middleware('throttle:oauth');
     Route::get('/github/redirect', [GithubAuthController::class, 'redirect'])->middleware('throttle:oauth');
     Route::get('/github/callback', [GithubAuthController::class, 'callback'])->middleware('throttle:oauth');
+    // The SPA redeems the callback's one-time code here, with the nonce only
+    // the tab that started the flow holds (login CSRF; no token in URLs).
+    Route::post('/social/exchange', SocialExchangeController::class)->middleware('throttle:oauth');
 
     // Reachable while SUSPENDED: a suspended account signs in to a limited
     // mode (health + appeals only), and the SPA learns that from /auth/me.
@@ -233,6 +247,10 @@ Route::middleware(['auth:sanctum', 'verified.email', 'account', 'suspended.self'
 
 Route::middleware(['auth:sanctum', 'not.suspended', 'verified.email', 'account'])->group(function () {
     Route::middleware('ability:account.read')->group(function () {
+        // Announced policy changes not yet acknowledged (dashboard notice).
+        Route::get('/policy-notices', [PolicyNoticeController::class, 'index']);
+        Route::post('/policy-notices/acknowledge', [PolicyNoticeController::class, 'acknowledge'])
+            ->middleware(['ability:policies.acknowledge', 'throttle:20,1']);
         Route::get('/overview', [OverviewController::class, 'index']);
         Route::get('/stats/sends', [StatsController::class, 'sends']);
 
@@ -240,6 +258,7 @@ Route::middleware(['auth:sanctum', 'not.suspended', 'verified.email', 'account']
         Route::get('/domains/regions', [DomainController::class, 'regions']);
         Route::get('/domains/{domain}', [DomainController::class, 'show']);
         Route::get('/domains/{domain}/domain-connect', [DomainController::class, 'domainConnect']);
+        Route::get('/domains/{domain}/fast-lane', [FastLaneController::class, 'show']);
         Route::get('/domains/{domain}/bimi', [DomainBimiController::class, 'show']);
         Route::get('/domains/{domain}/inbound/stats', [DomainInboundController::class, 'stats']);
 
@@ -251,9 +270,17 @@ Route::middleware(['auth:sanctum', 'not.suspended', 'verified.email', 'account']
         // Before the {sendLog} route, or "export.csv" is captured as an id.
         Route::get('/send-logs/export.csv', [SendLogController::class, 'export']);
         Route::get('/send-logs/{sendLog}', [SendLogController::class, 'show']);
+        Route::get('/send-logs/{sendLog}/insights', [SendLogController::class, 'insights']);
+
+        // The custom sending limit.
+        Route::get('/sending-controls', [SendingControlsController::class, 'show']);
 
         Route::get('/suppressions', [SuppressionController::class, 'index']);
         Route::get('/suppressions/export.csv', [SuppressionController::class, 'export']);
+
+        // Hard bounces, one row per address (2026-12-05). Before any {param} route.
+        Route::get('/bounces', [BounceController::class, 'index']);
+        Route::get('/bounces/export.csv', [BounceController::class, 'export']);
 
         Route::get('/broadcasts', [BroadcastController::class, 'index']);
         Route::get('/broadcasts/audience-count', [BroadcastController::class, 'audienceCount']);
@@ -264,12 +291,21 @@ Route::middleware(['auth:sanctum', 'not.suspended', 'verified.email', 'account']
         Route::get('/events', [EventController::class, 'index']);
     });
 
+    // The custom sending limit changes how the whole account sends - the
+    // same people who manage its keys.
+    Route::middleware(['ability:keys.write', 'throttle:20,1'])->group(function () {
+        Route::put('/sending-controls/custom-limit', [SendingControlsController::class, 'setCustomLimit']);
+        Route::post('/sending-controls/custom-limit/enable', [SendingControlsController::class, 'enableCustomLimit']);
+    });
+
     Route::middleware('ability:domains.write')->group(function () {
         Route::post('/domains', [DomainController::class, 'store']);
         Route::post('/domains/{domain}/verify', [DomainController::class, 'verify']);
         // Only the tracking toggles are editable (see DomainController::update).
         Route::patch('/domains/{domain}', [DomainController::class, 'update']);
         Route::delete('/domains/{domain}', [DomainController::class, 'destroy']);
+        Route::post('/domains/{domain}/fast-lane', [FastLaneController::class, 'store'])->middleware('throttle:6,1');
+        Route::delete('/domains/{domain}/fast-lane', [FastLaneController::class, 'destroy']);
         Route::patch('/domains/{domain}/bimi', [DomainBimiController::class, 'update']);
         Route::put('/domains/{domain}/bimi/logo', [DomainBimiController::class, 'updateLogo'])->middleware('throttle:avatar');
         Route::delete('/domains/{domain}/bimi/logo', [DomainBimiController::class, 'destroyLogo']);
@@ -364,6 +400,9 @@ Route::middleware(['auth:sanctum', 'not.suspended', 'verified.email', 'account']
         Route::get('/broadcasts/{broadcast}/preview', [BroadcastController::class, 'preview']);
         Route::post('/broadcasts/{broadcast}/test', [BroadcastController::class, 'test'])->middleware('throttle:broadcast-test');
         Route::post('/broadcasts/{broadcast}/cancel', [BroadcastController::class, 'cancel']);
+        // Staged sending paused it: send the rest, or give up on it.
+        Route::post('/broadcasts/{broadcast}/resume', [BroadcastController::class, 'resume']);
+        Route::post('/broadcasts/{broadcast}/stop', [BroadcastController::class, 'stop']);
     });
 
     Route::middleware('ability:automations.write')->group(function () {
@@ -408,6 +447,10 @@ Route::middleware(['auth:sanctum', 'not.suspended', 'verified.email', 'account']
 */
 Route::middleware(['auth:sanctum', 'superadmin'])->prefix('superadmin')->group(function () {
     Route::get('/stats', [SuperadminStatsController::class, 'index']);
+    // Read-only operator tokens for the local admin MCP (tools/admin-mcp).
+    Route::get('/api-tokens', [\App\Http\Controllers\Superadmin\ApiTokenController::class, 'index']);
+    Route::post('/api-tokens', [\App\Http\Controllers\Superadmin\ApiTokenController::class, 'store'])->middleware('throttle:10,1');
+    Route::delete('/api-tokens/{token}', [\App\Http\Controllers\Superadmin\ApiTokenController::class, 'destroy']);
     // Trust & Safety: appeal queue, review bundle and decisions.
     Route::get('/appeals', [SuperadminAppealController::class, 'index']);
     Route::get('/appeals/pending-count', [SuperadminAppealController::class, 'pendingCount']);
@@ -422,6 +465,15 @@ Route::middleware(['auth:sanctum', 'superadmin'])->prefix('superadmin')->group(f
     // Per-region cost + SES send rate / 24h quota that every send is paced to.
     Route::get('/regions', [RegionController::class, 'index']);
     Route::patch('/regions/{region}', [RegionController::class, 'update']);
+    Route::get('/regions/{region}/domains', [RegionController::class, 'domains']);
+    Route::post('/regions/{region}/move-domains', [RegionController::class, 'moveDomains'])->middleware('throttle:10,1');
+    Route::get('/regions/{region}/move-domains', [RegionController::class, 'moveProgress']);
+    // The AWS accounts we send through + their live standing per region.
+    Route::get('/ses-accounts', [SesAccountController::class, 'index']);
+    Route::post('/ses-accounts', [SesAccountController::class, 'store'])->middleware('throttle:10,1');
+    Route::patch('/ses-accounts/{sesAccount}', [SesAccountController::class, 'update']);
+    Route::post('/ses-accounts/{sesAccount}/check', [SesAccountController::class, 'check'])->middleware('throttle:10,1');
+    Route::delete('/ses-accounts/{sesAccount}', [SesAccountController::class, 'destroy']);
     // Platform-wide Email Metrics (the customer Overview's maths), + its filter pickers.
     Route::get('/email-metrics', [SuperadminEmailMetricsController::class, 'index']);
     Route::get('/email-metrics/users', [SuperadminEmailMetricsController::class, 'users']);
@@ -454,7 +506,11 @@ Route::middleware(['auth:sanctum', 'superadmin'])->prefix('superadmin')->group(f
         Route::patch('/users/{user}/domains/{domain}', [SuperadminUserDomainController::class, 'update']);
         Route::post('/users/{user}/domains/{domain}/verify', [SuperadminUserDomainController::class, 'verify']);
         Route::post('/users/{user}/domains/{domain}/transfer', [SuperadminUserDomainController::class, 'transfer']);
+        Route::post('/users/{user}/domains/{domain}/move-region', [SuperadminUserDomainController::class, 'moveRegion']);
         Route::delete('/users/{user}/domains/{domain}', [SuperadminUserDomainController::class, 'destroy']);
+        // Re-enable a domain DomainHealth disabled on its own rates.
+        Route::post('/users/{user}/domains/{domain}/enable', [SuperadminUserDomainController::class, 'enable']);
+        Route::post('/users/{user}/domains/{domain}/fast-lane', [SuperadminUserDomainController::class, 'fastLane']);
     });
 
     Route::get('/bans', [SuperadminBanController::class, 'index']);
@@ -463,6 +519,12 @@ Route::middleware(['auth:sanctum', 'superadmin'])->prefix('superadmin')->group(f
     Route::get('/suppressions', [SuperadminSuppressionController::class, 'index']);
     Route::delete('/suppressions/{suppression}', [SuperadminSuppressionController::class, 'destroy']);
     // Domain blocklist: blocks the domain + every subdomain for signup and sending.
+    Route::get('/fast-lane-requests', [FastLaneRequestController::class, 'index']);
+    Route::post('/fast-lane-requests/{fastLaneRequest}/approve', [FastLaneRequestController::class, 'approve']);
+    Route::post('/fast-lane-requests/{fastLaneRequest}/reject', [FastLaneRequestController::class, 'reject']);
+    Route::get('/send-streams', [SuperadminSendStreamController::class, 'index']);
+    Route::post('/send-streams/{stream}/release', [SuperadminSendStreamController::class, 'release']);
+    Route::post('/send-streams/{stream}/cancel', [SuperadminSendStreamController::class, 'cancel']);
     Route::get('/blocked-domains', [SuperadminBlockedDomainController::class, 'index']);
     Route::post('/blocked-domains', [SuperadminBlockedDomainController::class, 'store']);
     Route::delete('/blocked-domains/{blockedDomain}', [SuperadminBlockedDomainController::class, 'destroy']);
@@ -473,7 +535,6 @@ Route::middleware(['auth:sanctum', 'superadmin'])->prefix('superadmin')->group(f
     Route::get('/disposable-domains/check', [SuperadminDisposableDomainController::class, 'check']);
     Route::post('/disposable-domains/allow', [SuperadminDisposableDomainController::class, 'allow']);
     Route::delete('/disposable-domains/allow/{domain}', [SuperadminDisposableDomainController::class, 'disallow']);
-    Route::patch('/users/{user}/fast-lane', [SuperadminUserController::class, 'fastLane']);
     Route::get('/send-logs', [SuperadminSendLogController::class, 'index']);
     // Every customer's broadcasts with send duration, + per-user/per-domain totals.
     Route::get('/broadcasts', [SuperadminBroadcastController::class, 'index']);

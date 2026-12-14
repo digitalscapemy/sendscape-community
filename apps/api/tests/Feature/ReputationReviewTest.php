@@ -84,6 +84,73 @@ class ReputationReviewTest extends TestCase
         Mail::assertQueued(AccountPaused::class);
     }
 
+    /** 25% hard bounces on 100 sends: a dead list, pauses at the low evidence floor. */
+    public function test_a_severe_hard_bounce_rate_pauses_at_low_volume(): void
+    {
+        $user = User::factory()->create();
+        $this->logs($user, 'delivered', 75);
+        $this->logs($user, 'bounced', 25);
+
+        $this->evaluate($user);
+
+        $this->assertTrue($user->fresh()->is_paused);
+        $pause = AccountRestriction::where('user_id', $user->id)->where('type', AccountRestriction::PAUSE)->first();
+        $this->assertSame('window_bounce_rate_severe', $pause->details['rule']);
+        Mail::assertQueued(AccountPaused::class);
+    }
+
+    /** 5% hard bounces with 50 bounces: AWS's own limit, paused by us first. */
+    public function test_the_aws_bounce_limit_with_fifty_bounces_pauses(): void
+    {
+        $user = User::factory()->create();
+        $this->logs($user, 'delivered', 950);
+        $this->logs($user, 'bounced', 50);
+
+        $this->evaluate($user);
+
+        $this->assertTrue($user->fresh()->is_paused);
+        $pause = AccountRestriction::where('user_id', $user->id)->where('type', AccountRestriction::PAUSE)->first();
+        $this->assertSame('window_bounce_rate_pause', $pause->details['rule']);
+    }
+
+    /** 4.5% is under AWS's limit: a review at most, never a pause. */
+    public function test_a_bounce_rate_under_the_aws_limit_never_pauses(): void
+    {
+        $user = User::factory()->create();
+        $this->logs($user, 'delivered', 955);
+        $this->logs($user, 'bounced', 45);
+
+        $this->evaluate($user);
+
+        $this->assertFalse($user->fresh()->is_paused);
+        $this->assertNotNull($user->openReview());
+    }
+
+    /** About 6% but only 9 hard bounces: a list problem needs more than a few typos. */
+    public function test_a_high_rate_below_the_bounce_count_floor_stays_a_review(): void
+    {
+        $user = User::factory()->create();
+        $this->logs($user, 'delivered', 141);
+        $this->logs($user, 'bounced', 9);
+
+        $this->evaluate($user);
+
+        $this->assertFalse($user->fresh()->is_paused);
+        $this->assertNotNull($user->openReview());
+    }
+
+    /** Soft (Transient) bounces are a full inbox, not a list problem: they never pause. */
+    public function test_soft_bounces_never_trigger_the_pause(): void
+    {
+        $user = User::factory()->create();
+        $this->logs($user, 'delivered', 40);
+        $this->logs($user, 'bounced', 60, ['bounce_type' => 'Transient']);
+
+        $this->evaluate($user);
+
+        $this->assertFalse($user->fresh()->is_paused);
+    }
+
     public function test_four_complaints_even_at_a_high_rate_stay_a_review(): void
     {
         $user = User::factory()->create();

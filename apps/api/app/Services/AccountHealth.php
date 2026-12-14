@@ -72,13 +72,13 @@ class AccountHealth
 
         $metrics = [
             $this->rateMetric('complaint_rate_window', 'Spam complaint rate', "Last {$t['window_hours']} hours", $wComplaints, $wSent,
-                $t['complaint_rate'], $t['window_min_volume'], $t['min_complaints_to_pause'], $t['pause_min_volume'], 'complaint-rate', 'complaints'),
+                $t['complaint_rate'], $t['window_min_volume'], $t['min_complaints_to_pause'], $t['pause_min_volume'], 'complaint-rate', 'complaints', $user->onProbation()),
             $this->rateMetric('bounce_rate_window', 'Hard-bounce rate', "Last {$t['window_hours']} hours", $wBounces, $wSent,
-                $t['bounce_rate'], $t['window_min_volume'], $t['window_min_bounces'], $t['pause_min_volume'], 'bounce-rate', 'hard bounces'),
+                $t['bounce_rate'], $t['window_min_volume'], $t['window_min_bounces'], $t['bounce_rate']['pause_min_volume'], 'bounce-rate', 'hard bounces', $user->onProbation()),
             $this->rateMetric('complaint_rate_lifetime', 'Spam complaint rate', $lifeLabel, $lComplaints, $lSent,
-                $t['complaint_rate'], $t['lifetime_min_volume'], $t['min_complaints_to_pause'], $t['pause_min_volume'], 'complaint-rate', 'complaints'),
+                $t['complaint_rate'], $t['lifetime_min_volume'], $t['min_complaints_to_pause'], $t['pause_min_volume'], 'complaint-rate', 'complaints', $user->onProbation()),
             $this->rateMetric('bounce_rate_lifetime', 'Hard-bounce rate', $lifeLabel, $lBounces, $lSent,
-                $t['bounce_rate'], $t['lifetime_min_volume'], $t['window_min_bounces'], $t['pause_min_volume'], 'bounce-rate', 'hard bounces'),
+                $t['bounce_rate'], $t['lifetime_min_volume'], $t['window_min_bounces'], $t['bounce_rate']['pause_min_volume'], 'bounce-rate', 'hard bounces', $user->onProbation()),
         ];
 
         // A pause or suspension outranks a review; a review still shows.
@@ -186,7 +186,7 @@ class AccountHealth
     /**
      * @param  array{limit: float, warn_at: float, pause_limit: float}  $th
      */
-    protected function rateMetric(string $key, string $label, string $window, int $count, int $sample, array $th, int $minSample, int $minCount, int $pauseMinSample, string $anchor, string $noun): array
+    protected function rateMetric(string $key, string $label, string $window, int $count, int $sample, array $th, int $minSample, int $minCount, int $pauseMinSample, string $anchor, string $noun, bool $probation = false): array
     {
         $rate = $sample > 0 ? $count / $sample : 0.0;
         $evaluated = $sample >= $minSample;
@@ -195,7 +195,7 @@ class AccountHealth
         // rule is count >= minCount AND count / sample > limit.
         $tripAt = max($minCount, (int) floor($th['limit'] * max($sample, 1)) + 1);
         $remaining = max(0, $tripAt - $count);
-        $pauses = ($sample >= $pauseMinSample && $rate > $th['pause_limit'] && $count >= $minCount)
+        $pauses = ($sample >= $pauseMinSample && $rate > $th['pause_limit'] && $count >= ($th['pause_min_count'] ?? $minCount))
             || (isset($th['severe_limit']) && $evaluated && $rate >= $th['severe_limit'] && $count >= $th['severe_min_count']);
 
         $status = match (true) {
@@ -214,9 +214,11 @@ class AccountHealth
             $remaining === 0 => $sample >= $pauseMinSample
                 ? "Over the limit: the account is under review. Over {$pausePct}, sending pauses automatically."
                 : (isset($th['severe_limit'])
-                    ? sprintf('Over the limit: the account is under review. Sending continues while we review it, but at %s%% or more on %d+ complaints it pauses automatically.',
-                        rtrim(rtrim(number_format($th['severe_limit'] * 100, 2), '0'), '.'), $th['severe_min_count'])
+                    ? sprintf('Over the limit: the account is under review. Sending continues while we review it, but at %s%% or more on %d+ %s it pauses automatically.',
+                        rtrim(rtrim(number_format($th['severe_limit'] * 100, 2), '0'), '.'), $th['severe_min_count'], $noun)
                     : 'Over the limit: the account is under review. Sending continues while we review it.'),
+            // On probation the published limit IS the pause limit (SuppressionService).
+            $probation => sprintf("%s more %s at today's volume would pause sending (you are on probation).", number_format($remaining), $noun),
             default => sprintf("%s more %s at today's volume would open a review.", number_format($remaining), $noun),
         };
 

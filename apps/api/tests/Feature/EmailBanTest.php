@@ -124,9 +124,9 @@ class EmailBanTest extends TestCase
                 'nickname' => null,
                 'email' => 'aina+x@example.com',
                 'avatar' => null,
-            ]));
+            ])->setRaw(['email_verified' => true]));
 
-        $location = $this->get('/api/auth/google/callback')->assertRedirect()->headers->get('Location');
+        $location = $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
 
         $this->assertStringEndsWith('/login?error=account-banned', $location);
         $this->assertDatabaseMissing('users', ['google_id' => 'google-uid-123']);

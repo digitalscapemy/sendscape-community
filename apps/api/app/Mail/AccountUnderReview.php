@@ -31,6 +31,7 @@ class AccountUnderReview extends PlatformMail
             'user_name' => $this->user->name,
             'overview_url' => DashboardUrl::to(),
             'suppressions_url' => DashboardUrl::to('/suppressions'),
+            'bounces_url' => DashboardUrl::to('/suppressions?tab=bounced'),
         ] + $this->restrictionVars($this->restriction);
 
         // Nothing to appeal: sending was never stopped.

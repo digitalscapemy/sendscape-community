@@ -200,6 +200,14 @@ class AccountIsolationTest extends TestCase
         $segments = $this->asAccount($this->owner)->getJson('/api/segments')->assertOk()->json('data');
         $this->assertSame(['alpha segment'], array_column($segments, 'name'));
         $this->assertSame([1], array_column($segments, 'contacts_count'), 'the rule matched only alpha\'s own contact');
+        // Sending controls (custom limit) read the acting account, never another one.
+        $this->other->forceFill(['custom_monthly_limit' => 7])->save();
+        $controls = $this->asAccount($this->owner)->getJson('/api/sending-controls')->assertOk()->json('data');
+        $this->assertNull($controls['custom_limit']['limit']);
+        $foreignLog = \App\Models\SendLog::where('user_id', '!=', $this->owner->id)->value('id');
+        if ($foreignLog) {
+            $this->asAccount($this->owner)->getJson("/api/send-logs/{$foreignLog}/insights")->assertNotFound();
+        }
     }
 
     /**

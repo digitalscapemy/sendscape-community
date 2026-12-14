@@ -266,6 +266,137 @@ class DomainRegionTest extends TestCase
         $this->assertSame([], $this->callsFor('create'));
     }
 
+    public function test_superadmin_can_close_and_reopen_a_region_for_new_domains(): void
+    {
+        $admin = User::factory()->superadmin()->create();
+        $customer = User::factory()->create();
+        Domain::create(['user_id' => $customer->id, 'domain' => 'old.example', 'region' => 'sa-east-1']);
+
+        Sanctum::actingAs($admin);
+        $this->patchJson('/api/superadmin/regions/sa-east-1', ['accepts_new_domains' => false])
+            ->assertOk()
+            ->assertJsonFragment(['id' => 'sa-east-1', 'enabled' => false, 'accepts_new_domains' => false, 'enabled_by_env' => true, 'domains' => 1]);
+        $this->assertFalse(SesRegions::isEnabled('sa-east-1'));
+
+        Sanctum::actingAs($customer);
+        $this->postJson('/api/domains', ['accept_policy' => true, 'domain' => 'loja.example', 'region' => 'sa-east-1'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('region');
+
+        // Back to following env (null), then switched on for a region env leaves off.
+        Sanctum::actingAs($admin);
+        $this->patchJson('/api/superadmin/regions/sa-east-1', ['accepts_new_domains' => null])->assertOk();
+        $this->assertTrue(SesRegions::isEnabled('sa-east-1'));
+        $this->patchJson('/api/superadmin/regions/us-east-1', ['accepts_new_domains' => true])->assertOk();
+        $this->assertTrue(SesRegions::isEnabled('us-east-1'));
+    }
+
+    public function test_operator_moves_a_domain_to_another_region_keeping_the_row(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        $customer = User::factory()->create();
+        $domain = Domain::create([
+            'user_id' => $customer->id, 'domain' => 'shop.example', 'region' => 'sa-east-1',
+            'verification_status' => 'verified', 'sending_enabled' => true, 'dkim_tokens' => ['o1', 'o2', 'o3'],
+            'mail_from_domain' => 'bounce.shop.example', 'mail_from_status' => 'success',
+        ]);
+
+        Sanctum::actingAs(User::factory()->superadmin()->create());
+        $this->postJson("/api/superadmin/users/{$customer->id}/domains/{$domain->id}/move-region", ['region' => 'ap-northeast-1'])
+            ->assertOk()
+            ->assertJsonPath('data.id', $domain->id)
+            ->assertJsonPath('data.region', 'ap-northeast-1');
+
+        $fresh = $domain->fresh();
+        $this->assertSame('ap-northeast-1', $fresh->region);
+        $this->assertSame('pending', $fresh->verification_status);
+        $this->assertFalse((bool) $fresh->sending_enabled);
+        $this->assertSame(['t1', 't2', 't3'], $fresh->dkim_tokens);
+        // The custom return path survives the move.
+        $this->assertSame('bounce.shop.example', $fresh->mail_from_domain);
+
+        $this->assertSame([['create', 'ap-northeast-1', 'shop.example']], $this->callsFor('create'));
+        $this->assertSame('sa-east-1', $this->callsFor('delete')[0][1] ?? null);
+
+        \Illuminate\Support\Facades\Mail::assertQueued(\App\Mail\DomainRegionMoved::class);
+        $this->assertDatabaseHas('security_events', ['event' => 'admin.domain_region_moved']);
+    }
+
+    public function test_a_move_to_the_same_region_or_with_receiving_on_is_refused(): void
+    {
+        $customer = User::factory()->create();
+        $domain = Domain::create(['user_id' => $customer->id, 'domain' => 'shop.example', 'region' => 'sa-east-1']);
+        Sanctum::actingAs(User::factory()->superadmin()->create());
+
+        $this->postJson("/api/superadmin/users/{$customer->id}/domains/{$domain->id}/move-region", ['region' => 'sa-east-1'])->assertStatus(422);
+
+        $domain->forceFill(['inbound_enabled' => true])->save();
+        $this->postJson("/api/superadmin/users/{$customer->id}/domains/{$domain->id}/move-region", ['region' => 'ap-northeast-1'])->assertStatus(422);
+
+        $this->assertSame([], $this->callsFor('create'));
+    }
+
+    public function test_superadmin_lists_a_regions_domains_paid_first(): void
+    {
+        $free = User::factory()->create(['plan' => 'free']);
+        $paid = User::factory()->create(['plan' => 'starter']);
+        Domain::create(['user_id' => $free->id, 'domain' => 'a-free.example', 'region' => 'sa-east-1']);
+        Domain::create(['user_id' => $paid->id, 'domain' => 'z-paid.example', 'region' => 'sa-east-1']);
+        Domain::create(['user_id' => $paid->id, 'domain' => 'other.example', 'region' => 'ap-northeast-1']);
+
+        Sanctum::actingAs(User::factory()->superadmin()->create());
+        $this->getJson('/api/superadmin/regions/sa-east-1/domains')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.domain', 'z-paid.example')
+            ->assertJsonPath('data.0.user.plan', 'starter');
+    }
+
+    public function test_bulk_move_previews_then_moves_paid_domains_and_skips_paused_accounts(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        $paid = User::factory()->create(['plan' => 'starter']);
+        $free = User::factory()->create(['plan' => 'free']);
+        $paused = User::factory()->create(['plan' => 'starter']);
+        $paused->forceFill(['is_paused' => true])->save();
+        $a = Domain::create(['user_id' => $paid->id, 'domain' => 'paid.example', 'region' => 'sa-east-1']);
+        Domain::create(['user_id' => $free->id, 'domain' => 'free.example', 'region' => 'sa-east-1']);
+        Domain::create(['user_id' => $paused->id, 'domain' => 'bad.example', 'region' => 'sa-east-1']);
+
+        Sanctum::actingAs(User::factory()->superadmin()->create());
+
+        $this->postJson('/api/superadmin/regions/sa-east-1/move-domains', ['to' => 'ap-northeast-1', 'scope' => 'paid', 'dry_run' => true])
+            ->assertOk()
+            ->assertJsonPath('data.count', 1)
+            ->assertJsonPath('data.skipped.free_plan', 1)
+            ->assertJsonPath('data.skipped.paused_or_suspended', 1);
+        $this->assertSame([], $this->callsFor('create'));
+
+        $this->postJson('/api/superadmin/regions/sa-east-1/move-domains', ['to' => 'ap-northeast-1', 'scope' => 'free', 'dry_run' => true])
+            ->assertOk()
+            ->assertJsonPath('data.count', 1)
+            ->assertJsonPath('data.skipped.paid_plan', 1);
+
+        // The sync queue runs each job straight away.
+        $this->postJson('/api/superadmin/regions/sa-east-1/move-domains', ['to' => 'ap-northeast-1', 'scope' => 'paid'])->assertStatus(202);
+
+        $this->assertSame('ap-northeast-1', $a->fresh()->region);
+        $this->assertSame('sa-east-1', Domain::where('domain', 'free.example')->value('region'));
+        $this->assertSame('sa-east-1', Domain::where('domain', 'bad.example')->value('region'));
+        $this->getJson('/api/superadmin/regions/sa-east-1/move-domains')->assertJsonPath('data.moved', 1)->assertJsonPath('data.total', 1);
+        \Illuminate\Support\Facades\Mail::assertQueued(\App\Mail\DomainRegionMoved::class, 1);
+    }
+
+    public function test_the_default_region_cannot_be_closed(): void
+    {
+        Sanctum::actingAs(User::factory()->superadmin()->create());
+
+        $this->patchJson('/api/superadmin/regions/ap-southeast-1', ['accepts_new_domains' => false])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('accepts_new_domains');
+        $this->assertTrue(SesRegions::isEnabled('ap-southeast-1'));
+    }
+
     public function test_custom_return_path_and_tracking_flags_are_applied_at_creation(): void
     {
         Sanctum::actingAs(User::factory()->create());

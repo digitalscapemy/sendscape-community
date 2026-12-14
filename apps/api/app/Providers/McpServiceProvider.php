@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Http\Controllers\McpClientRegistrationController;
 use App\Http\Middleware\McpAuthenticate;
 use App\Http\Middleware\ResolveMcpAccount;
 use App\Mcp\Servers\SendscapeServer;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Mcp\Facades\Mcp;
+use Laravel\Mcp\Server\Http\Controllers\OAuthRegisterController;
 use Laravel\Passport\Passport;
 
 /**
@@ -28,6 +30,10 @@ class McpServiceProvider extends ServiceProvider
         // Only authorization-code (+ PKCE) and refresh-token are used. Set in
         // register() so it lands before Passport maps its routes.
         Passport::$deviceCodeGrantEnabled = false;
+
+        // POST /oauth/register with stricter redirect URI rules (loopback-only
+        // http, no userinfo/fragment). See McpClientRegistrationController.
+        $this->app->bind(OAuthRegisterController::class, McpClientRegistrationController::class);
     }
 
     public function boot(): void

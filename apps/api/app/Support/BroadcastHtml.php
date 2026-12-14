@@ -50,6 +50,33 @@ class BroadcastHtml
     }
 
     /**
+     * The same document as finalize() with the merge tags LEFT IN, for the
+     * send plane: the Lambda sender renders it per recipient with the JS
+     * port of MergeTags (infra/send-plane/src/mergetags.mjs). The footer's
+     * link is the {{unsubscribe_url}} tag itself, so
+     *   MergeTags::render(template(...), values + unsubscribe_url, true)
+     * equals finalize(...) byte for byte - BroadcastTemplateParityTest pins it.
+     * Shell and footer contain no other tag, so rendering after wrapping
+     * changes nothing.
+     */
+    public static function template(string $html, string $mode, bool $freeTier): string
+    {
+        $hasPlaceholder = in_array('unsubscribe_url', MergeTags::tags($html), true);
+
+        if ($mode === 'rich') {
+            $html = self::shell($html);
+        }
+
+        if (! $hasPlaceholder) {
+            $html .= self::footer(self::UNSUBSCRIBE_PLACEHOLDER, $freeTier);
+        } elseif ($freeTier) {
+            $html .= self::branding();
+        }
+
+        return $html;
+    }
+
+    /**
      * Minimal email-safe wrapper for rich-editor output: centered 600px column,
      * inline styles only (email clients strip <style> blocks unpredictably).
      */

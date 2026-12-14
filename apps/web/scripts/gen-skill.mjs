@@ -168,6 +168,8 @@ function resolveToken(token, src) {
     return mdSnippets(SNIPPETS[name])
   }
   if (kind === null && name in VALUES) return VALUES[name]
+  // {{lit:url}} -> a literal merge tag {{url}} (write it inside backticks).
+  if (kind === 'lit' && /^[a-z0-9_]+$/.test(name)) return `{{${name}}}`
 
   throw new Error(`${src}: unknown token "{{${token}}}"`)
 }

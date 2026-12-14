@@ -4,10 +4,12 @@
 <p>This is an early warning while there is still time to act.</p>
 
 [stats]
-[row label="Current {{metric}} rate"]{{rate_percent}}%[/row]
-[row label="Review opens at"]{{limit_percent}}%[/row]
+[row label="Current {{metric}} rate{{#if window}} ({{window}}){{/if}}"]{{rate_percent}}%[/row]
+[row label="{{#if probation}}Sending pauses at{{else}}Review opens at{{/if}}"]{{limit_percent}}%[/row]
 [/stats]
+
+{{#if remaining}}[callout tone="warning"]<strong>{{remaining}} more {{noun}}</strong> at today's volume {{#if probation}}would pause sending: your account is on probation, so the published limit is the pause limit.{{else}}would put the account under review.{{/if}}[/callout]{{/if}}
 
 <p>The usual causes are an old list, addresses collected without consent, or a sign-up form with no confirmation step. Removing addresses that already bounced, and sending only to people who asked, brings the rate down quickly.</p>
 
-[button url="{{overview_url}}"]Open your dashboard[/button]
+[button url="{{health_url}}"]Open account health[/button]

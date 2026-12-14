@@ -48,6 +48,8 @@ export const edition = {
 
   // The dashboard sidebar widget (Cloud: plan and usage).
   SidebarWidget: cloud?.SidebarWidget ?? null,
+  // A notice above every dashboard page (Cloud: brand verification holds).
+  DashboardNotice: cloud?.DashboardNotice ?? null,
 
   // Signup: extra /auth/register fields, extra OAuth state params, what runs
   // once an account exists ('email' | 'social'), and a notice above the form.

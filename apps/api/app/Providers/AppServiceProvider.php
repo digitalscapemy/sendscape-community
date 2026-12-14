@@ -41,6 +41,9 @@ class AppServiceProvider extends ServiceProvider
         // endpoint set for a few seconds so a broadcast chunk does not run a
         // query per recipient.
         $this->app->singleton(WebhookDispatcher::class);
+        // Holds the send plane's per-chunk buffer and AWS clients; scoped so
+        // a queue worker starts every job with an empty buffer.
+        $this->app->scoped(\App\Services\SendPlane::class);
 
         // Where customer email leaves from (config/mail_transport.php). The
         // SES driver resolves SesClient from the container, so anything bound

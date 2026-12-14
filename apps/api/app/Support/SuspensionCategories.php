@@ -27,7 +27,14 @@ final class SuspensionCategories
 
     public const OTHER = 'other';
 
-    public const ALL = [self::PHISHING, self::SPAM, self::FRAUD, self::AUP_VIOLATION, self::OTHER];
+    /**
+     * Automatic: a fourth reputation pause inside one strike streak
+     * (AutoResume). A sending-health problem, not abuse - domains are never
+     * blocklisted for it, and the customer appeals as usual.
+     */
+    public const REPUTATION = 'reputation';
+
+    public const ALL = [self::PHISHING, self::SPAM, self::FRAUD, self::AUP_VIOLATION, self::REPUTATION, self::OTHER];
 
     /** Abuse: the domain owner is the problem, so their domains are blocked when released. */
     public const ABUSE = [self::PHISHING, self::SPAM, self::FRAUD];
@@ -38,6 +45,7 @@ final class SuspensionCategories
         self::SPAM => 'Spam / unsolicited email',
         self::FRAUD => 'Fraud / scam',
         self::AUP_VIOLATION => 'Other Acceptable Use violation',
+        self::REPUTATION => 'Repeated bounce/complaint pauses',
         self::OTHER => 'Other',
     ];
 

@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 /**
  * The monthly quota period is anchored to the user's billing anniversary
- * (signup date until CHIP sets billing_anchor_at), not the calendar month.
+ * (signup date until a paid plan sets billing_anchor_at), not the calendar month.
  */
 class QuotaPeriodTest extends TestCase
 {
@@ -57,7 +57,7 @@ class QuotaPeriodTest extends TestCase
     public function test_explicit_billing_anchor_overrides_signup_date(): void
     {
         $user = $this->userAnchoredOn('2026-01-15');
-        // billing_anchor_at is operator/system-set (CHIP), not mass-assignable.
+        // billing_anchor_at is operator/system-set (plan activation), not mass-assignable.
         $user->forceFill(['billing_anchor_at' => Carbon::parse('2026-07-02')])->save();
         $user = $user->fresh();
 

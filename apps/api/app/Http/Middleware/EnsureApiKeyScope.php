@@ -26,11 +26,12 @@ class EnsureApiKeyScope
         }
 
         // `unbound`: account-wide management (automations carry their own From
-        // address) is out of reach of a key confined to one domain.
+        // address, events start them, the custom limit caps every domain) is
+        // out of reach of a key confined to one domain.
         if (in_array('unbound', $scopes, true) && $key instanceof ApiKey && $key->domain_id) {
             return response()->json([
                 'error' => 'key_domain_bound',
-                'message' => 'This API key is bound to one domain. Use an unbound full-access key to manage automations and events.',
+                'message' => 'This API key is bound to one domain. Use an unbound key for account-wide actions such as automations, events and the custom sending limit.',
             ], 403);
         }
 

@@ -72,12 +72,13 @@ class User extends Authenticatable
         'seat_limit' => 1,
         'webhook_limit' => 1,
         'is_paused' => false,
-        'fast_lane' => false,
         'wallet_balance_cents' => 0,
         'auto_renew' => false,
         'contact_limit' => 1000,
         'marketing_plan' => 'free',
         'allow_email_overage' => false,
+        // Pay-as-you-go stops at this % of the monthly quota (Resend's 400% default).
+        'overage_cap_percent' => 400,
         // Set when an operator hand-edits limits; plan edits skip these rows.
         'limits_overridden' => false,
         'marketing_limits_overridden' => false,
@@ -85,6 +86,7 @@ class User extends Authenticatable
         // rebuilds the table on ALTER and has dropped column defaults before.
         'notify_operational' => true,
         'notify_usage_digest' => true,
+        'notify_policy_updates' => true,
         'notify_product_news' => false,
         // Display only - see the migration's note and displayTimezone() below.
         'timezone' => 'Asia/Kuala_Lumpur',
@@ -109,7 +111,6 @@ class User extends Authenticatable
             'paused_at' => 'datetime',
             'paused_details' => 'array',
             'brand_exempt' => 'boolean',
-            'fast_lane' => 'boolean',
             'is_superadmin' => 'boolean',
             'daily_limit' => 'integer',
             'monthly_limit' => 'integer',
@@ -125,6 +126,7 @@ class User extends Authenticatable
             'notify_operational' => 'boolean',
             'notify_usage_digest' => 'boolean',
             'notify_product_news' => 'boolean',
+            'notify_policy_updates' => 'boolean',
             'time_format' => 'string',
             // APP_KEY must never be rotated after 2FA ships: rotating it makes
             // every secret and recovery code undecryptable, locking each 2FA
@@ -147,6 +149,9 @@ class User extends Authenticatable
             'suspended_details' => 'array',
             'probation_daily_limit' => 'integer',
             'probation_until' => 'datetime',
+            'custom_monthly_limit' => 'integer',
+            'custom_limit_reached_at' => 'datetime',
+            'overage_cap_percent' => 'integer',
             'held_at' => 'datetime',
             'risk_cleared_at' => 'datetime',
             'last_login_at' => 'datetime',
@@ -196,6 +201,7 @@ class User extends Authenticatable
             'operational' => (bool) $this->notify_operational,
             'usage_digest' => (bool) $this->notify_usage_digest,
             'product_news' => (bool) $this->notify_product_news,
+            'policy_updates' => (bool) $this->notify_policy_updates,
             // Not suppressible by design - there is deliberately no column.
             'security' => true,
         };

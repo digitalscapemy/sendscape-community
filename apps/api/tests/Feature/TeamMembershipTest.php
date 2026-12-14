@@ -334,6 +334,27 @@ class TeamMembershipTest extends TestCase
             ->assertStatus(422);
     }
 
+    /**
+     * Anyone can register an address an invitation went to. Until the emailed
+     * code proves the inbox, the account must not learn who invited it.
+     */
+    public function test_an_unverified_account_is_not_shown_its_pending_invitations(): void
+    {
+        $owner = $this->account('acme');
+        $person = $this->account('invited');
+        $person->forceFill(['email_verified_at' => null])->save();
+
+        $this->invite($owner, $person->email);
+
+        $this->actingOn($person)->getJson('/api/auth/me')
+            ->assertOk()
+            ->assertJsonPath('pending_invitations', []);
+
+        $person->forceFill(['email_verified_at' => now()])->save();
+
+        $this->assertCount(1, $this->actingOn($person)->getJson('/api/auth/me')->json('pending_invitations'));
+    }
+
     public function test_pending_invitations_are_surfaced_rather_than_auto_accepted(): void
     {
         $owner = $this->account('acme');

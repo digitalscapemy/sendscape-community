@@ -26,6 +26,13 @@ class AdvanceAutomationRun implements ShouldQueue
 
     public int $tries = 3;
 
+    /**
+     * Thrown exceptions end the job after this many; a send step claims
+     * itself before the provider call (AutomationEngine::advance), so a
+     * retry never repeats an email that may already have gone out.
+     */
+    public int $maxExceptions = 3;
+
     public int $timeout = 120;
 
     public const QUEUE = 'automations';

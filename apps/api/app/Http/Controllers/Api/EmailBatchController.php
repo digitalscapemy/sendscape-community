@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\EmailBatch;
+use App\Support\SendChannel;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -20,7 +21,7 @@ class EmailBatchController extends Controller
     {
         set_time_limit(120);
 
-        [$status, $body] = $batch->run($request->user(), $request->attributes->get('api_key'), $request->json()->all());
+        [$status, $body] = $batch->run($request->user(), $request->attributes->get('api_key'), $request->json()->all(), SendChannel::forApiRequest($request));
 
         return response()->json($body, $status);
     }

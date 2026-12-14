@@ -87,6 +87,13 @@ class McpOAuthController extends Controller
 
         /** @var User $user */
         $user = $request->user('web');
+
+        // A web session that outlived an account deletion must not connect a
+        // new assistant to the tombstone.
+        if ($user->isPurged()) {
+            abort(403, 'This account has been deleted.');
+        }
+
         $authRequest = $request->session()->get('authRequest');
 
         // Passport re-checks the token when it pulls the request; this is only
@@ -121,6 +128,41 @@ class McpOAuthController extends Controller
         ], $user);
 
         return app()->call([app(ApproveAuthorizationController::class), 'approve']);
+    }
+
+    /**
+     * Where the consent screen says the authorization code will go, so a
+     * client that named itself "Claude" but redirects elsewhere is visible.
+     * The requested redirect_uri (Passport has already matched it against
+     * the client's registered list), else the client's only registered one.
+     * `local` = loopback http or a native app scheme: an app on this device.
+     *
+     * @return array{display:string, local:bool}
+     */
+    public static function redirectTarget(Request $request, mixed $client): array
+    {
+        $authRequest = $request->session()->get('authRequest');
+        $uri = $authRequest instanceof AuthorizationRequestInterface ? (string) $authRequest->getRedirectUri() : '';
+
+        if ($uri === '') {
+            $uri = (string) (collect($client->redirect_uris ?? [])->first() ?? '');
+        }
+
+        $parts = parse_url($uri) ?: [];
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
+        $path = (string) ($parts['path'] ?? '');
+
+        if ($host === '') {
+            return ['display' => mb_substr($uri, 0, 200) ?: 'an unknown address', 'local' => false];
+        }
+
+        $local = ! in_array($scheme, ['http', 'https'], true)
+            || in_array($host, ['localhost', '127.0.0.1', '[::1]'], true);
+        $prefix = in_array($scheme, ['http', 'https'], true) ? '' : $scheme.'://';
+
+        return ['display' => mb_substr($prefix.$host.$port.$path, 0, 200), 'local' => $local];
     }
 
     /**

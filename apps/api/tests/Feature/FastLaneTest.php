@@ -78,7 +78,6 @@ class FastLaneTest extends TestCase
     protected function user(bool $fastLane = true): User
     {
         $user = User::factory()->create(['daily_limit' => 1000, 'monthly_limit' => 10000]);
-        $user->forceFill(['fast_lane' => $fastLane])->save();
         Domain::create([
             'user_id' => $user->id,
             'domain' => 'example.com',
@@ -86,7 +85,7 @@ class FastLaneTest extends TestCase
             'dkim_status' => 'success',
             'sending_enabled' => true,
             'verified_at' => now(),
-        ]);
+        ])->forceFill(['fast_lane_at' => $fastLane ? now() : null])->save();
 
         return $user;
     }
@@ -137,9 +136,30 @@ class FastLaneTest extends TestCase
         $this->send($user);
         [$first, $second] = DeferredSend::orderBy('id')->get()->all();
 
+        // The throttle counts per wall-clock second: start both deliveries
+        // at the top of a fresh second so they cannot straddle a boundary.
+        usleep((int) ((1 - fmod(microtime(true), 1)) * 1_000_000) + 10_000);
+
         $this->assertNull($this->core->deliverDeferred($first), 'first fits in this second');
         $this->assertSame(RegionThrottle::retryAfter(RegionThrottle::RATE), $this->core->deliverDeferred($second), 'second waits: bulk share is full');
         $this->assertCount(1, $this->ses->calls);
+    }
+
+    public function test_fast_lane_waits_in_process_for_the_next_slot_instead_of_releasing(): void
+    {
+        // Same 1/s bulk share. A fast-lane worker blocks for the next second
+        // rather than releasing the job back to the database, so the second
+        // message is delivered within one call (bounded real wait, <= ~1s).
+        app(RegionConfig::class)->save($this->region, ['max_send_rate' => 2, 'transactional_reserve_percent' => 50]);
+        $user = $this->user();
+        $this->send($user);
+        $this->send($user);
+        [$first, $second] = DeferredSend::orderBy('id')->get()->all();
+
+        $this->assertNull($this->core->deliverDeferred($first));
+        $this->assertNull($this->core->deliverDeferred($second, SendCore::FAST_LANE_WAIT_MS), 'second is delivered after waiting for the next second');
+        $this->assertCount(2, $this->ses->calls);
+        $this->assertSame(0, DeferredSend::count());
     }
 
     public function test_accounts_without_fast_lane_still_send_inline(): void
@@ -151,17 +171,21 @@ class FastLaneTest extends TestCase
         Queue::assertNotPushed(DeliverDeferredSend::class);
     }
 
-    public function test_only_a_superadmin_can_toggle_fast_lane(): void
+    public function test_only_a_superadmin_can_toggle_fast_lane_on_a_domain(): void
     {
-        $customer = User::factory()->create();
+        $customer = $this->user(fastLane: false);
+        $domain = $customer->domains()->first();
 
         Sanctum::actingAs($customer);
-        $this->patchJson("/api/superadmin/users/{$customer->id}/fast-lane", ['fast_lane' => true])->assertForbidden();
+        $this->postJson("/api/superadmin/users/{$customer->id}/domains/{$domain->id}/fast-lane", ['fast_lane' => true])->assertForbidden();
 
         Sanctum::actingAs(User::factory()->superadmin()->create());
-        $this->patchJson("/api/superadmin/users/{$customer->id}/fast-lane", ['fast_lane' => true])
+        $this->postJson("/api/superadmin/users/{$customer->id}/domains/{$domain->id}/fast-lane", ['fast_lane' => true])
             ->assertOk()
-            ->assertJsonPath('data.fast_lane', true);
-        $this->assertTrue($customer->fresh()->fast_lane);
+            ->assertJsonPath('data.id', $domain->id);
+        $this->assertNotNull($domain->fresh()->fast_lane_at);
+
+        $this->postJson("/api/superadmin/users/{$customer->id}/domains/{$domain->id}/fast-lane", ['fast_lane' => false])->assertOk();
+        $this->assertNull($domain->fresh()->fast_lane_at);
     }
 }

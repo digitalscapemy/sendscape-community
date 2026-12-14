@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
  */
 class SesRegionSetting extends Model
 {
-    protected $fillable = ['region', 'cost_per_1000_usd', 'max_send_rate', 'max_24h_send', 'transactional_reserve_percent'];
+    protected $fillable = ['region', 'cost_per_1000_usd', 'max_send_rate', 'max_24h_send', 'transactional_reserve_percent', 'accepts_new_domains', 'send_mode'];
 
     protected function casts(): array
     {
@@ -19,6 +19,7 @@ class SesRegionSetting extends Model
             'max_send_rate' => 'integer',
             'max_24h_send' => 'integer',
             'transactional_reserve_percent' => 'integer',
+            'accepts_new_domains' => 'boolean',
         ];
     }
 }

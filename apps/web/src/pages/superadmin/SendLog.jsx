@@ -10,10 +10,12 @@ import Pager from '../../components/Pager'
 import TableCard, { STICKY_HEAD, ViewportPage } from '../../components/TableCard'
 import { formatDateTime } from '../../lib/dates'
 import StatusPill from '../../components/StatusPill'
+import { sendReason } from '../../lib/sendStatus'
 import SlideOver from '../../components/SlideOver'
 import SendTimeline from '../../components/SendTimeline'
 import CopyableMono from '../../components/CopyableMono'
 import DateRangePicker, { ALL_TIME } from '../../components/DateRangePicker'
+import { channelLabel } from '../../lib/channels'
 
 const FILTERS = ['all', 'accepted', 'delivered', 'bounced', 'complained', 'failed']
 
@@ -156,6 +158,8 @@ export default function SuperadminSendLog() {
                 <th className="px-5 py-2.5 font-medium">Recipient</th>
                 <th className="hidden px-5 py-2.5 font-medium sm:table-cell">Subject</th>
                 <th className="px-5 py-2.5 font-medium">Status</th>
+                <th className="hidden px-5 py-2.5 font-medium md:table-cell">Reason</th>
+                <th className="hidden px-5 py-2.5 font-medium lg:table-cell">Source</th>
                 <th className="hidden px-5 py-2.5 font-medium md:table-cell">Sent</th>
               </tr>
             </thead>
@@ -176,6 +180,10 @@ export default function SuperadminSendLog() {
                   <td className="px-5 py-3">
                     <StatusPill status={row.status} />
                   </td>
+                  <td className="hidden max-w-[16rem] truncate px-5 py-3 text-xs text-muted md:table-cell" title={sendReason(row)}>
+                    {sendReason(row) || '-'}
+                  </td>
+                  <td className="hidden px-5 py-3 text-xs text-muted lg:table-cell">{channelLabel(row.channel)}</td>
                   <td className="hidden px-5 py-3 text-xs text-muted md:table-cell">
                     {formatDateTime(row.created_at)}
                   </td>
@@ -201,6 +209,9 @@ export default function SuperadminSendLog() {
             <Row label="Status">
               <span className="inline-flex flex-wrap items-center gap-2">
                 <StatusPill status={selected.status} />
+                {(selected.status === 'accepted' || selected.status === 'delayed') && (
+                  <span className="text-xs text-muted">{sendReason(selected)}</span>
+                )}
                 {selected.bounce_type && <span className="text-xs text-muted">{selected.bounce_type}</span>}
                 {selected.bounce_sub_type && <span className="text-xs text-muted">{selected.bounce_sub_type}</span>}
               </span>
@@ -226,7 +237,7 @@ export default function SuperadminSendLog() {
               <span className="text-text">{selected.subject || '-'}</span>
             </Row>
             <Row label="Channel">
-              <span className="uppercase text-text">{selected.channel}</span>
+              <span className="text-text">{channelLabel(selected.channel)}</span>
             </Row>
             {selected.ses_message_id && (
               <Row label="Message ID">

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Contracts\QuotaPolicy;
 use App\Contracts\SendGuard;
 use App\Contracts\SendPacing;
 use App\Exceptions\RegionBusy;
@@ -9,6 +10,8 @@ use App\Exceptions\SendRejected;
 use App\Jobs\DeliverDeferredSend;
 use App\Mail\Transport\Capability;
 use App\Mail\Transport\MailTransport;
+use App\Models\Broadcast;
+use App\Models\BroadcastRecipient;
 use App\Models\DeferredSend;
 use App\Models\Domain;
 use App\Models\QuotaCounter;
@@ -17,6 +20,8 @@ use App\Models\Suppression;
 use App\Models\User;
 use App\Support\AttachmentFetcher;
 use App\Support\Brand;
+use App\Support\BroadcastHtml;
+use App\Support\DeliverabilityInsights;
 use App\Support\SesRegions;
 use Aws\Exception\AwsException;
 use Illuminate\Support\Facades\Cache;
@@ -116,7 +121,10 @@ class SendCore
         if (isset($payload['raw'])) {
             $from = $this->rawMessageFrom($payload['raw']);
         } else {
-            [$from, $parsedName] = $this->parseAddress($payload['from'] ?? '');
+            // Strict: one mailbox, or '' (refused below as invalid_from). The
+            // lenient parseAddress let 'ceo@victim.com,me@mine.com' through
+            // as one string whose last '@' resolved to mine.com.
+            [$from, $parsedName] = self::parseSender((string) ($payload['from'] ?? ''));
             $fromName = trim((string) ($payload['from_name'] ?? '')) ?: $parsedName;
         }
 
@@ -165,6 +173,13 @@ class SendCore
 
             if (count($recipients) > self::MAX_RECIPIENTS_PER_MESSAGE) {
                 throw SendRejected::tooManyRecipients(self::MAX_RECIPIENTS_PER_MESSAGE);
+            }
+
+            // Several mailboxes, a comma/semicolon list or a malformed
+            // address: refused before any rail reads the sender. (Raw MIME
+            // keeps failing closed at domain resolution, as before.)
+            if ($from === '' && ! isset($payload['raw'])) {
+                throw self::invalidFrom();
             }
 
             // Customer headers, tags and attachments are validated inside the
@@ -227,6 +242,10 @@ class SendCore
             //    One unit per RECIPIENT (to + cc + bcc), as SES meters it.
             //    Sandbox sends never reach SES and cost nothing.
             if ($sandbox === null) {
+                // The customer's own cap first (Mailgun's custom sending
+                // limit), then the plan quota.
+                app(CustomSendingLimit::class)->check($user, count($recipients));
+
                 QuotaCounter::reserve($user, $user->effectiveDailyLimit(), $user->effectiveMonthlyLimit(), count($recipients));
             }
         } catch (SendRejected $e) {
@@ -265,12 +284,23 @@ class SendCore
                 ],
             ];
 
-        // 5-. Fast lane (superadmin > Users, operator-only): accept now and
+        // 5--. Bulk guard (config/bulk.php): a blast through this door from
+        //     an account that is neither fast lane nor proven goes out in
+        //     waves - accepted now as `queued`, released wave by wave.
+        $bulk = app(BulkGate::class)->admit($user, $channel, BulkGate::subjectOf($payload), count($recipients), $domain);
+        if ($bulk !== null) {
+            $log = $this->defer($user, $domain, $from, $recipients, $payload, $channel, $call, RegionThrottle::TRANSACTIONAL, true, BulkGate::VERDICT, $bulk);
+            app(QuotaAlerts::class)->afterSend($user);
+
+            return $log;
+        }
+
+        // 5-. Fast lane (per domain, App\Services\FastLane): accept now and
         //    let the dedicated `fastlane` workers hand it to SES, so the
         //    caller never waits on the provider round-trip. Paced as BULK,
         //    so the region's transactional reserve still protects everyone
-        //    else's password resets and receipts.
-        if ($user->fast_lane) {
+        //    else's password resets and receipts. No new-account pacing.
+        if ($domain->fast_lane_at !== null) {
             $log = $this->defer($user, $domain, $from, $recipients, $payload, $channel, $call, RegionThrottle::BULK, true, self::FAST_LANE);
             app(QuotaAlerts::class)->afterSend($user);
 
@@ -307,8 +337,12 @@ class SendCore
     /** The queue the fast-lane workers listen on (deploy/services.md). */
     public const FAST_LANE_QUEUE = 'fastlane';
 
-    /** How long a fast-lane worker may block for a per-second slot before releasing the job. */
-    public const FAST_LANE_WAIT_MS = 1000;
+    /**
+     * How long a fast-lane worker may block for a per-second slot before
+     * releasing the job. Must stay below the fastlane worker's --timeout (60s):
+     * waiting in-process keeps a backlog out of the jobs table (no release loop).
+     */
+    public const FAST_LANE_WAIT_MS = 25_000;
 
     /** How long a send may block for a per-second slot before it is queued instead. */
     public const THROTTLE_WAIT_MS = 2000;
@@ -327,15 +361,16 @@ class SendCore
      * Room for this send under both the new-account pacing and the region's
      * SES limits. Null = go ahead; otherwise the verdict the caller parks on.
      */
-    protected function acquireSlot(User $user, ?string $region, int $units, string $class, int $waitMs): ?string
+    /** $pace = false: a fast-lane domain's send, exempt from new-account pacing. */
+    protected function acquireSlot(User $user, ?string $region, int $units, string $class, int $waitMs, bool $pace = true): ?string
     {
         $pacing = app(SendPacing::class);
-        if (! $pacing->attempt($user, $units)) {
+        if ($pace && ! $pacing->attempt($user, $units)) {
             return SendPacing::HOURLY;
         }
 
         $busy = $this->throttle()->acquire($region, $units, $class, $waitMs);
-        if ($busy !== null) {
+        if ($busy !== null && $pace) {
             $pacing->release($user, $units);
         }
 
@@ -369,7 +404,9 @@ class SendCore
             // The reservation was taken before the send; hand it back so a
             // provider failure doesn't permanently consume the customer's quota.
             if ($quotaReserved) {
-                QuotaCounter::release($user, count($recipients));
+                // A parked message reserved on the day it was ACCEPTED: hand
+                // the units back to that day/month bucket, not today's.
+                QuotaCounter::release($user, count($recipients), $queued?->created_at);
             }
             $this->throttle()->release($domain->region, count($recipients));
             app(SendPacing::class)->release($user, count($recipients));
@@ -436,7 +473,8 @@ class SendCore
      *
      * @param  array<string, mixed>  $call
      */
-    protected function defer(User $user, Domain $domain, string $from, array $recipients, array $payload, string $channel, array $call, string $class, bool $quotaReserved, string $verdict): SendLog
+    /** @param  array{stream: int, delay: int}|null  $bulk  BulkGate's decision, when it parked the send */
+    protected function defer(User $user, Domain $domain, string $from, array $recipients, array $payload, string $channel, array $call, string $class, bool $quotaReserved, string $verdict, ?array $bulk = null): SendLog
     {
         $log = $this->logSend($user, $domain, null, $from, $recipients, $payload, $channel, 'queued');
 
@@ -448,8 +486,16 @@ class SendCore
             'class' => $class,
             'units' => count($recipients),
             'quota_reserved' => $quotaReserved,
-            'payload' => self::packCall($call) + ['from_address' => $from, 'recipients_all' => $recipients],
+            'payload' => self::packCall($call) + ['from_address' => $from, 'recipients_all' => $recipients]
+                + ($bulk !== null ? ['bulk_stream' => $bulk['stream']] : [])
+                + ($verdict === self::FAST_LANE ? ['fast_lane' => true] : []),
         ]);
+
+        if ($verdict === BulkGate::VERDICT) {
+            DeliverDeferredSend::dispatch($deferred->id)->delay(max(1, (int) ($bulk['delay'] ?? 30)));
+
+            return $log;
+        }
 
         if ($verdict === self::FAST_LANE) {
             DeliverDeferredSend::dispatch($deferred->id)->onQueue(self::FAST_LANE_QUEUE);
@@ -482,6 +528,15 @@ class SendCore
         $from = (string) ($data['from_address'] ?? '');
         $recipients = (array) ($data['recipients_all'] ?? []);
 
+        // A previous attempt claimed this message (queued -> sending) and then
+        // died - worker killed or timed out mid hand-off. It may have reached
+        // the provider, so it is never handed over a second time.
+        if ($log && $user && $log->status === 'sending') {
+            $this->interruptDeferred($deferred, $log);
+
+            return null;
+        }
+
         if (! $log || ! $user || $log->status !== 'queued') {
             $deferred->delete();
 
@@ -491,9 +546,15 @@ class SendCore
         // The same live re-checks a mid-broadcast send gets: an account
         // paused or a domain disabled/transferred while the message waited
         // stops it here - recorded as rejected, quota handed back.
+        // Also the domain kill switch (DomainHealth) and suppressions written
+        // while it waited (a bounce/complaint from an earlier send, a manual
+        // suppression): a backlog must not keep sending past either.
+        $suppressed = $this->firstSuppressed($user, $recipients);
         $refusal = match (true) {
             ! $user->isActive() => SendRejected::paused(),
             ! $domain || $domain->user_id !== $user->id || $domain->verification_status !== 'verified' || ! $domain->sending_enabled => SendRejected::domainNotVerified($domain->domain ?? $from),
+            $domain->isDisabled() => SendRejected::domainDisabled($domain->domain),
+            $suppressed !== null => SendRejected::suppressed($suppressed),
             default => null,
         };
         if ($refusal) {
@@ -502,20 +563,58 @@ class SendCore
             return null;
         }
 
-        $verdict = $this->acquireSlot($user, $domain->region, $deferred->units, $deferred->class, $waitMs);
+        // Parked by the bulk guard: its wave decides first.
+        if (! empty($data['bulk_stream'])) {
+            $wait = app(BulkGate::class)->release((int) $data['bulk_stream'], $deferred->units);
+            if ($wait !== null) {
+                $deferred->increment('attempts');
+
+                return $wait;
+            }
+        }
+
+        // Live value, not the flag stored at queue time: fast lane revoked
+        // while this waited means it is paced like any other send.
+        $verdict = $this->acquireSlot($user, $domain->region, $deferred->units, $deferred->class, $waitMs, pace: $domain->fast_lane_at === null);
         if ($verdict !== null) {
             $deferred->increment('attempts');
 
             return RegionThrottle::retryAfter($verdict);
         }
 
+        $call = self::unpackCall($data);
+
+        // Claim the message right before the provider call. Only one attempt
+        // can move it out of `queued`; 0 rows = another attempt has it, or it
+        // was cancelled/expired meanwhile - stop. A row left in `sending` is
+        // what a dead attempt leaves behind (handled at the top).
+        $claimed = SendLog::whereKey($log->id)->where('status', 'queued')
+            ->update(['status' => 'sending', 'updated_at' => now()]);
+        if ($claimed === 0) {
+            if ($log->fresh()?->status !== 'sending') {
+                $deferred->delete();
+            }
+
+            return null;
+        }
+        $log->forceFill(['status' => 'sending'])->syncOriginalAttribute('status');
+
         try {
-            $messageId = $this->deliver($user, $domain, self::unpackCall($data), $from, $recipients, [], $log->channel, $deferred->quota_reserved, $log);
+            $messageId = $this->deliver($user, $domain, $call, $from, $recipients, [], $log->channel, $deferred->quota_reserved, $log);
         } catch (SendRejected) {
             // deliver() already recorded the outcome on the row and refunded.
             $deferred->delete();
 
             return null;
+        } catch (\Throwable $e) {
+            // deliver() turns every provider error into SendRejected, so
+            // anything else was thrown before the provider was called
+            // (tenant / configuration-set lookup): hand the claim back so the
+            // job's normal retry sends it, instead of failing it as interrupted.
+            SendLog::whereKey($log->id)->where('status', 'sending')
+                ->update(['status' => 'queued', 'updated_at' => now()]);
+
+            throw $e;
         }
 
         $this->record($log, $user, $domain, $messageId, $from, $recipients, [], $log->channel, 'accepted');
@@ -536,13 +635,84 @@ class SendCore
             return;
         }
 
+        // The job gave up after an attempt died mid hand-off: same outcome
+        // as its retry would have reached, never a row stuck in `sending`.
+        if ($log && $deferred->user && $log->status === 'sending') {
+            $this->interruptDeferred($deferred, $log);
+
+            return;
+        }
+
+        $deferred->delete();
+    }
+
+    public const INTERRUPTED_LOG = 'interrupted: the worker stopped while handing this message to the provider. It was not sent again, so it may or may not have been delivered.';
+
+    /**
+     * The previous attempt died after claiming the message: it may have
+     * reached the provider, so it is failed without a resend, the quota is
+     * kept (it may have been sent) and the customer is told via email.failed.
+     */
+    protected function interruptDeferred(DeferredSend $deferred, SendLog $log): void
+    {
+        $moved = SendLog::whereKey($log->id)->where('status', 'sending')
+            ->update(['status' => 'failed', 'error' => self::INTERRUPTED_LOG, 'updated_at' => now()]);
+
+        if ($moved) {
+            $log->refresh();
+            app(WebhookDispatcher::class)->emit('email.failed', $deferred->user, $log->presentPublic(), "email.failed:{$log->id}");
+            Log::warning('Deferred send interrupted mid-delivery; not resent', ['deferred' => $deferred->id, 'send_log' => $log->id]);
+        }
+
+        $deferred->delete();
+    }
+
+    /**
+     * The first of $recipients on the account's suppression list, in one
+     * query however many recipients the message has.
+     *
+     * @param  array<int, mixed>  $recipients
+     */
+    protected function firstSuppressed(User $user, array $recipients): ?string
+    {
+        $lowered = array_values(array_unique(array_map(fn ($r) => strtolower(trim((string) $r)), $recipients)));
+        if ($lowered === []) {
+            return null;
+        }
+
+        $hits = Suppression::where('user_id', $user->id)
+            ->whereRaw('LOWER(address) IN ('.implode(',', array_fill(0, count($lowered), '?')).')', $lowered)
+            ->pluck('address')
+            ->map(fn ($a) => strtolower(trim((string) $a)))
+            ->flip();
+
+        foreach ($recipients as $rcpt) {
+            if ($hits->has(strtolower(trim((string) $rcpt)))) {
+                return (string) $rcpt;
+            }
+        }
+
+        return null;
+    }
+
+    /** Refuse a parked message (an operator cancelled its bulk stream); quota refunded. */
+    public function cancelDeferred(DeferredSend $deferred, string $error): void
+    {
+        $log = SendLog::find($deferred->send_log_id);
+
+        if ($log && $log->status === 'queued') {
+            $this->finishDeferred($deferred, $log, 'rejected', $error);
+
+            return;
+        }
+
         $deferred->delete();
     }
 
     protected function finishDeferred(DeferredSend $deferred, SendLog $log, string $status, string $error): void
     {
         if ($deferred->quota_reserved && $deferred->user) {
-            QuotaCounter::release($deferred->user, $deferred->units);
+            QuotaCounter::release($deferred->user, $deferred->units, $deferred->created_at);
         }
 
         $this->record($log, $deferred->user, null, null, $log->from_address, [], [], $log->channel, $status, $error);
@@ -734,39 +904,7 @@ class SendCore
      */
     public function sendBroadcast(User $user, Domain $domain, array $payload, string $channel = 'broadcast', bool $yieldWhenBusy = false): SendLog
     {
-        $from = $this->parseAddress((string) $payload['from'])[0];
-        $recipients = [$this->normalizeAddress($payload['to'])];
-
-        try {
-            if (! $user->isActive()) {
-                throw SendRejected::paused();
-            }
-
-            // The domain was validated at send-click; re-check the live row so
-            // a mid-broadcast disable (operator action, failed re-verify)
-            // stops the remaining fan-out.
-            if ($domain->verification_status !== 'verified' || ! $domain->sending_enabled) {
-                throw SendRejected::domainNotVerified($domain->domain);
-            }
-
-            if (Suppression::isSuppressedFor($user, $recipients[0])) {
-                throw SendRejected::suppressed($recipients[0]);
-            }
-
-            // A broadcast fan-out had its content scanned ONCE at
-            // BroadcastPreflight (per template, not per recipient), so only the
-            // cheap sender check repeats here. Automations and test sends skip
-            // the preflight and get the full scan.
-            if ($channel === 'broadcast') {
-                app(SendGuard::class)->assertSender($user, $from, $payload['from_name'] ?? null, ['channel' => $channel]);
-            } else {
-                app(SendGuard::class)->assertSendable($user, $from, $payload['from_name'] ?? null, $payload['subject'] ?? null, $payload['html'] ?? null, null, ['channel' => $channel]);
-            }
-        } catch (SendRejected $e) {
-            $this->logSend($user, $domain, null, $from, $recipients, $payload, $channel, 'rejected', "{$e->reason}: {$e->getMessage()}");
-
-            throw $e;
-        }
+        [$from, $recipients] = $this->assertBroadcastSendable($user, $domain, $payload, $channel);
 
         $call = [
             'kind' => 'broadcast',
@@ -797,6 +935,264 @@ class SendCore
         return $this->logSend($user, $domain, $messageId, $from, $recipients, $payload, $channel, 'accepted');
     }
 
+    /**
+     * The rails every broadcast-class send passes before it may leave
+     * (direct or through the send plane). A refusal is logged as a
+     * `rejected` row and rethrown.
+     *
+     * @return array{0: string, 1: list<string>} [from, recipients]
+     *
+     * @throws SendRejected
+     */
+    protected function assertBroadcastSendable(User $user, Domain $domain, array $payload, string $channel): array
+    {
+        $from = self::parseSender((string) $payload['from'])[0];
+        $recipients = [$this->normalizeAddress($payload['to'])];
+
+        try {
+            if (! $user->isActive()) {
+                throw SendRejected::paused();
+            }
+
+            if ($from === '') {
+                throw self::invalidFrom();
+            }
+
+            // The From must resolve to THIS domain for THIS user: the caller
+            // hands in a Domain chosen earlier (send-click, automation
+            // config), and the From it pairs it with may have changed since.
+            $this->assertFromOnDomain($user, $domain, $from);
+
+            // The domain was validated at send-click; re-check the live row so
+            // a mid-broadcast disable (operator action, failed re-verify)
+            // stops the remaining fan-out.
+            if ($domain->verification_status !== 'verified' || ! $domain->sending_enabled) {
+                throw SendRejected::domainNotVerified($domain->domain);
+            }
+            if ($domain->isDisabled()) {
+                throw SendRejected::domainDisabled($domain->domain);
+            }
+
+            if (Suppression::isSuppressedFor($user, $recipients[0])) {
+                throw SendRejected::suppressed($recipients[0]);
+            }
+
+            // A broadcast fan-out had its content scanned ONCE at
+            // BroadcastPreflight (per template, not per recipient), so only the
+            // cheap sender check repeats here. Automations and test sends skip
+            // the preflight and get the full scan.
+            if ($channel === 'broadcast') {
+                app(SendGuard::class)->assertSender($user, $from, $payload['from_name'] ?? null, ['channel' => $channel]);
+            } else {
+                app(SendGuard::class)->assertSendable($user, $from, $payload['from_name'] ?? null, $payload['subject'] ?? null, $payload['html'] ?? null, null, ['channel' => $channel]);
+            }
+        } catch (SendRejected $e) {
+            $this->logSend($user, $domain, null, $from, $recipients, $payload, $channel, 'rejected', "{$e->reason}: {$e->getMessage()}");
+
+            throw $e;
+        }
+
+        return [$from, $recipients];
+    }
+
+    /**
+     * The SES request shared by every recipient of one broadcast through the
+     * send plane, plus the template the Lambda sender renders per recipient
+     * (BroadcastHtml::template: merge tags left in). Tenant and configuration
+     * set are resolved now, by the same rules deliver() applies to a direct
+     * send; the Lambda falls back without the set exactly like
+     * sendWithConfigSet().
+     *
+     * @return array{base: array<string, mixed>, html: string, subject: string}
+     */
+    public function broadcastTemplate(User $user, Domain $domain, Broadcast $broadcast, bool $freeTier): array
+    {
+        $ses = $this->ses->forRegion($domain->region);
+        if (! $ses instanceof SesClient) {
+            throw new \LogicException('The send plane needs the SES transport.');
+        }
+
+        $tenantName = $this->tenantFor($user, $domain);
+        $set = $this->sesOptions($user, $domain, $tenantName);
+        $from = self::parseSender((string) $broadcast->from_address)[0];
+
+        $base = $ses->simpleEmailArgs(
+            $this->friendlyFrom($from, $broadcast->from_name),
+            [], '', null, null, $broadcast->reply_to ?: null, $tenantName, null, $set,
+        );
+        unset($base['Destination'], $base['Content']);
+
+        return [
+            'base' => $base,
+            'html' => (string) self::providerHtml(BroadcastHtml::template((string) ($broadcast->html ?? ''), (string) $broadcast->editor_mode, $freeTier)),
+            'subject' => (string) ($broadcast->subject ?? ''),
+        ];
+    }
+
+    /**
+     * A broadcast recipient handed to the region's send plane instead of SES:
+     * the same rails as sendBroadcast(), a bulk slot from RegionThrottle (the
+     * plane is paced HERE, sharing the counters direct transactional sends
+     * use), a `queued` log row, and the message buffered on SendPlane for the
+     * caller to flush. The outcome arrives later through applyPlaneResult().
+     *
+     * @param  array{from: string, from_name?: ?string, to: string, subject: ?string, html: ?string}  $payload  as sendBroadcast() (html = this recipient's render, for insights)
+     * @param  array{tpl: string, values: array<string, string>, headers: list<array{Name: string, Value: string}>}  $message
+     *
+     * @throws SendRejected
+     * @throws RegionBusy
+     */
+    public function queueBroadcast(User $user, Domain $domain, array $payload, array $message, SendPlane $plane): SendLog
+    {
+        [$from, $recipients] = $this->assertBroadcastSendable($user, $domain, $payload, 'broadcast');
+
+        $busy = $this->acquireSlot($user, $domain->region, 1, RegionThrottle::BULK, self::THROTTLE_WAIT_MS);
+        if ($busy !== null) {
+            throw new RegionBusy((string) $domain->region, $busy);
+        }
+
+        $log = $this->logSend($user, $domain, null, $from, $recipients, $payload, 'broadcast', 'queued');
+        $plane->push((string) $domain->region, $log->id, ['to' => $recipients[0]] + $message);
+
+        return $log;
+    }
+
+    /**
+     * Undo queueBroadcast() for a message SQS never took: nothing reached
+     * SES, so the row goes and the region slot comes back.
+     */
+    public function unqueueBroadcast(SendLog $log, ?string $region): void
+    {
+        $user = $log->user;
+        SendLog::whereKey($log->id)->where('status', 'queued')->delete();
+        $this->throttle()->release($region, 1);
+        if ($user) {
+            app(SendPacing::class)->release($user, 1);
+        }
+    }
+
+    /**
+     * One Lambda result (infra/send-plane core.mjs result()) applied to its
+     * `queued` row - exactly once: the status guard makes a replayed or
+     * duplicate result a no-op. accepted -> email.sent; failed -> the same
+     * outcome a direct send's provider failure records, and SendingPaused
+     * goes through the same tenant check as deliver().
+     *
+     * @param  array<string, mixed>  $result
+     * @return 'accepted'|'failed'|null  null = already applied / unknown row
+     */
+    public function applyPlaneResult(array $result): ?string
+    {
+        $id = (int) ($result['send_log_id'] ?? 0);
+        $status = ($result['status'] ?? null) === 'accepted' ? 'accepted' : 'failed';
+        $code = (string) ($result['error_code'] ?? '');
+
+        $error = match (true) {
+            $status === 'accepted' => null,
+            $code === 'interrupted' => 'interrupted: The sender stopped mid-send; the message was not sent again.',
+            $code === 'stuck' => 'stuck: No result came back from the sender; the message was not sent again.',
+            default => self::PROVIDER_ERROR_LOG,
+        };
+
+        $won = SendLog::whereKey($id)->where('status', 'queued')->update([
+            'status' => $status,
+            'ses_message_id' => $status === 'accepted' ? ((string) ($result['message_id'] ?? '') ?: null) : null,
+            'error' => $error,
+            'updated_at' => now(),
+        ]);
+        if ($won === 0) {
+            return null;
+        }
+
+        // The fan-out row. `sending` = the chunk died after SQS took it;
+        // `failed/interrupted` = broadcasts:reap or failed() got there first.
+        // Either way this result is the truth about the message.
+        BroadcastRecipient::where('send_log_id', $id)
+            ->where(fn ($q) => $q->whereIn('status', ['sending', 'queued'])
+                ->orWhere(fn ($q) => $q->where('status', 'failed')->where('error', 'interrupted')))
+            ->update([
+                'status' => $status === 'accepted' ? 'sent' : 'failed',
+                'error' => $status === 'accepted' ? null : (in_array($code, ['interrupted', 'stuck'], true) ? $code : 'provider_error'),
+                'updated_at' => now(),
+            ]);
+
+        $log = SendLog::with(['user', 'domain'])->find($id);
+        if (! $log || ! $log->user) {
+            return $status;
+        }
+
+        if ($status === 'failed') {
+            $this->throttle()->release($log->domain?->region, 1);
+
+            // The free tier's monthly broadcast unit, reserved by the chunk,
+            // comes back for a message that did not go out - as for a direct
+            // send (SendBroadcastChunk's finally).
+            if (app(QuotaPolicy::class)->marketingSendCap($log->user) !== null) {
+                QuotaCounter::releaseMarketingFor($log->user, QuotaCounter::marketingMonthKey($log->created_at));
+            }
+
+            if ($code === 'SendingPausedException' && $log->domain) {
+                $this->planeSendingPaused($log);
+            } elseif (! in_array($code, ['interrupted', 'stuck'], true)) {
+                Log::error('SES broadcast send failed', ['user' => $log->user_id, 'send_log' => $log->id, 'error' => $code.': '.mb_substr((string) ($result['error_message'] ?? ''), 0, 300)]);
+            }
+        }
+
+        $this->emitFor($log->user, $log);
+
+        return $status;
+    }
+
+    /** deliver()'s SendingPausedException handling, for a plane result. */
+    protected function planeSendingPaused(SendLog $log): void
+    {
+        $user = $log->user;
+        $domain = $log->domain;
+        $ses = $this->ses->forRegion($domain->region);
+        $tenantName = $ses->supports(Capability::TENANTS) ? $this->tenantFor($user, $domain) : null;
+
+        if ($this->tenantCausedPause($ses, $domain->region, $tenantName)) {
+            $log->forceFill(['status' => 'rejected', 'error' => self::TENANT_PAUSED_LOG])->save();
+            if (! $user->is_paused) {
+                $user->forceFill(User::pauseAttributes(self::TENANT_PAUSED_REASON, 'ses_tenant', [
+                    'rule' => 'ses_sending_paused',
+                    'tenant' => $tenantName,
+                    'domain' => $domain->domain,
+                    'from' => $log->from_address,
+                ]))->save();
+                Log::warning('User auto-paused: SES tenant disabled', ['user' => $user->id]);
+            }
+
+            return;
+        }
+
+        $log->forceFill(['error' => self::SENDING_UNAVAILABLE_LOG])->save();
+        if (Cache::add("ses:pause-alerted:{$domain->region}", 1, 3600)) {
+            Log::error('SES refused a send as paused and the tenant is not the cause; check the account status in this region', ['region' => $domain->region, 'user' => $user->id, 'tenant' => $tenantName]);
+        }
+    }
+
+    /**
+     * The sender's host must resolve (most specific verified match, the
+     * same rule send() uses) to exactly $domain, owned by $user. An exact
+     * host match on the user's own row needs no query - nothing can be more
+     * specific than the host itself - which keeps the broadcast fan-out cheap.
+     *
+     * @throws SendRejected
+     */
+    protected function assertFromOnDomain(User $user, Domain $domain, string $from): void
+    {
+        $host = strtolower(substr(strrchr($from, '@') ?: '', 1));
+
+        if ($domain->user_id === $user->id && $host !== '' && $host === strtolower((string) $domain->domain)) {
+            return;
+        }
+
+        if ($domain->user_id !== $user->id || $this->resolveVerifiedDomain($user, $from)->id !== $domain->id) {
+            throw new SendRejected('from_domain_mismatch', "The from address '{$from}' is not on the sending domain '{$domain->domain}'.", 422);
+        }
+    }
+
     public function resolveVerifiedDomain(User $user, string $from): Domain
     {
         $host = strtolower(substr(strrchr($from, '@') ?: '', 1));
@@ -820,6 +1216,12 @@ class SendCore
 
         if (! $domain) {
             throw SendRejected::domainNotVerified($host ?: $from);
+        }
+
+        // Disabled on its own rates (DomainHealth). The most specific match
+        // decides: a disabled subdomain never falls back to its parent.
+        if ($domain->isDisabled()) {
+            throw SendRejected::domainDisabled($domain->domain);
         }
 
         return $domain;
@@ -882,6 +1284,9 @@ class SendCore
             'headers' => in_array($channel, ['broadcast', 'automation'], true) ? null : (($payload['headers'] ?? []) ?: null),
             // Metadata only, never content (see send()).
             'attachments' => ($payload['attachments_meta'] ?? []) ?: null,
+            // Facts for Deliverability Insights (size, plain text, link
+            // hosts) - never the body itself. Not for refusals.
+            'insights' => $status === 'rejected' ? null : DeliverabilityInsights::snapshot($payload),
         ]);
 
         $this->emitFor($user, $log);
@@ -1107,6 +1512,12 @@ class SendCore
     }
 
     /**
+     * Tag names Sendscape sets itself on the wire: `sl` = the send log id
+     * the send plane's Lambda adds, which SendPlaneEvents reads.
+     */
+    public const RESERVED_TAGS = ['sl'];
+
+    /**
      * SES's own tag charset. Also what makes a tag name safe to interpolate
      * into the JSON path scopeWithTag builds.
      *
@@ -1117,6 +1528,9 @@ class SendCore
     protected function assertTags(array $tags): void
     {
         foreach ($tags as $name => $value) {
+            if (in_array(strtolower((string) $name), self::RESERVED_TAGS, true)) {
+                throw new SendRejected('invalid_tag', "The tag name '{$name}' is reserved by Sendscape. Use another name.", 422);
+            }
             if (! preg_match(self::TAG_PATTERN, (string) $name) || ! preg_match(self::TAG_PATTERN, (string) $value)) {
                 throw SendRejected::invalidTag((string) $name);
             }
@@ -1260,18 +1674,22 @@ class SendCore
      *
      * @return array{0: string, 1: ?string}
      */
-    public function parseSender(string $from): array
+    public static function parseSender(string $from): array
     {
         $from = trim($from);
         $addr = '[^\s<>()\[\],;:"@\\\\]+@[^\s<>()\[\],;:"@\\\\]+';
 
+        // The mailbox must also be a plain, valid address (no leading dot,
+        // empty label, ...): it is what the verified-domain rail keys on.
+        $valid = fn (string $a) => filter_var($a, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false;
+
         if (preg_match('/^'.$addr.'$/', $from)) {
-            return [$from, null];
+            return $valid($from) ? [$from, null] : ['', null];
         }
 
         $display = '(?:"((?:[^"\\\\\r\n]|\\\\.)*)"|([^"()<>\[\]:;@\\\\,\r\n]*))';
 
-        if (preg_match('/^'.$display.'\s*<('.$addr.')>$/', $from, $m)) {
+        if (preg_match('/^'.$display.'\s*<('.$addr.')>$/', $from, $m) && $valid($m[3])) {
             $name = ($m[1] ?? '') !== ''
                 ? stripcslashes($m[1])
                 : trim($m[2] ?? '');
@@ -1280,6 +1698,12 @@ class SendCore
         }
 
         return ['', null];
+    }
+
+    /** A From value the strict sender parser cannot pin to exactly one valid mailbox. */
+    public static function invalidFrom(): SendRejected
+    {
+        return new SendRejected('invalid_from', 'The from field must be exactly one email address, optionally with a display name ("Name <you@yourdomain.com>").', 422);
     }
 
     /**

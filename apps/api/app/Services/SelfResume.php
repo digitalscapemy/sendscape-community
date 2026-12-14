@@ -29,10 +29,16 @@ class SelfResume
 
     public const EVENT = 'account.self_resumed';
 
-    /** Rules mild enough to resume from. */
+    /**
+     * Rules mild enough to resume from. `window_bounce_rate_pause` (5%+ hard
+     * bounces with 10+ in 24h, owner decision 2026-12-05) is usually one old
+     * list imported once; its severe twin (10%+ with 20+) still needs an
+     * appeal - that rate means a bought or scraped list.
+     */
     public const MILD_RULES = [
         'window_complaint_rate', 'lifetime_complaint_rate',
         'window_bounce_rate', 'lifetime_bounce_rate',
+        'window_bounce_rate_pause',
     ];
 
     public function __construct(protected SecurityLog $log, protected AppealService $appeals) {}
@@ -73,7 +79,8 @@ class SelfResume
         // notify: false - they pressed the button; no "sending restored" email.
         RestrictionObserver::liftingBecause(
             'Resumed by the customer after cleaning their list',
-            fn () => $user->forceFill(User::unpauseAttributes())->save(),
+            // Every resume starts probation (AutoResume, 2026-12-08).
+            fn () => $user->forceFill(User::unpauseAttributes() + AutoResume::probationAttributes($user))->save(),
             notify: false,
         );
 

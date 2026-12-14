@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Mail\AppealDecided;
 use App\Mail\AppealNeedsInfo;
 use App\Mail\AppealReceived;
+use App\Mail\AppealRepliedInternal;
 use App\Mail\AppealSubmittedInternal;
 use App\Models\AccountRestriction;
 use App\Models\Appeal;
@@ -65,7 +66,7 @@ class AppealFlowTest extends TestCase
         $res->assertJsonPath('data.reference', $appeal->reference);
 
         Mail::assertQueued(AppealReceived::class, fn ($m) => $m->hasTo($user->email));
-        Mail::assertQueued(AppealSubmittedInternal::class);
+        Mail::assertQueued(AppealSubmittedInternal::class, fn ($m) => $m->hasTo(config('mail.trust_inbox')));
     }
 
     public function test_validation_requires_an_explanation_steps_and_the_policy_box(): void
@@ -198,6 +199,16 @@ class AppealFlowTest extends TestCase
         $this->postJson("/api/appeals/{$appeal->id}/messages", ['body' => 'Our own checkout opt-in.'])->assertOk()
             ->assertJsonPath('data.status', 'pending')
             ->assertJsonPath('data.messages.0.author', 'Sendscape Trust & Safety');
+
+        // The operator hears about the customer's answer.
+        Mail::assertQueued(AppealRepliedInternal::class, fn ($m) => $m->hasTo(config('mail.trust_inbox'))
+            && $m->body === 'Our own checkout opt-in.'
+            && $m->hasReplyTo($user->email));
+    }
+
+    public function test_the_trust_inbox_defaults_to_support_at_the_site_domain(): void
+    {
+        $this->assertStringStartsWith('support@', (string) config('mail.trust_inbox'));
     }
 
     public function test_a_suspended_customer_signs_in_to_limited_mode_and_can_appeal(): void

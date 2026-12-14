@@ -20,7 +20,8 @@ use Throwable;
  */
 class PolicyAcceptances
 {
-    public const CONTEXTS = ['register', 'domain_add', 'mcp', 'operator'];
+    // notice = acknowledged an announced change in the dashboard (PolicyNotices).
+    public const CONTEXTS = ['register', 'domain_add', 'mcp', 'operator', 'notice'];
 
     /**
      * @param  list<string>|null  $policies  null = what config says $context requires

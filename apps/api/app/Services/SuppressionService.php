@@ -14,6 +14,7 @@ use App\Models\SendLogEvent;
 use App\Models\Suppression;
 use App\Models\User;
 use App\Support\SesRegions;
+use App\Support\SuspensionCategories;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -223,6 +224,12 @@ class SuppressionService
                 app(WebhookDispatcher::class)->emit('suppression.created', $user, $suppression->presentPublic(), "suppression.created:{$suppression->id}");
             }
 
+            // The sending domain first (Mailgun's model: one bad list stops
+            // its own domain), then the account-wide rules.
+            if (! $soft && $log?->domain) {
+                app(DomainHealth::class)->evaluate($log->domain);
+            }
+
             $this->evaluateReputation($user);
         }
     }
@@ -305,9 +312,10 @@ class SuppressionService
             ->get();
 
         foreach ($logs as $log) {
-            if ($log->status === 'accepted') {
-                $log->update(['status' => 'delayed']);
-            }
+            $log->update([
+                'status' => 'delayed',
+                'status_reason' => SendLog::delayReason($delay['type'] ?? null, $delay['recipients'][0]['status'] ?? null),
+            ]);
 
             $timestamp = $delay['timestamp'] ?? now()->toIso8601String();
             $detail = [
@@ -369,7 +377,7 @@ class SuppressionService
         ];
 
         foreach ($scopes as $scope => $c) {
-            if ($breach = $this->breach($scope, $c, true) ?? $this->severeComplaints($scope, $c)) {
+            if ($breach = $this->breach($scope, $c, true) ?? $this->severeComplaints($scope, $c) ?? $this->bouncePause($scope, $c)) {
                 $this->pause($user, $breach['reason'], 'reputation', $breach['details']);
 
                 return;
@@ -378,6 +386,21 @@ class SuppressionService
 
         foreach ($scopes as $scope => $c) {
             if ($breach = $this->breach($scope, $c, false)) {
+                // Probation (after any resume or an approved appeal): the
+                // published limit IS the pause limit, and the pause is a
+                // new strike (AutoResume).
+                if ($user->onProbation()) {
+                    $rule = preg_replace('/_review$/', '', (string) $breach['details']['rule']);
+                    $this->pause(
+                        $user,
+                        str_replace('is over the limit', 'exceeded the probation limit', $breach['reason']),
+                        'reputation',
+                        ['rule' => $rule, 'probation' => true] + $breach['details'],
+                    );
+
+                    return;
+                }
+
                 $this->openReview($user, $breach['reason'], $breach['details']);
 
                 return;
@@ -386,10 +409,7 @@ class SuppressionService
 
         $this->closeRecoveredReview($user);
 
-        $l = $scopes['lifetime'];
-        if ($l['sent'] >= self::MIN_VOLUME_FOR_RATE) {
-            $this->warnIfClimbing($user, $l['bounces'] / $l['sent'], $l['complaints'] / $l['sent']);
-        }
+        $this->warnIfClimbing($user, $scopes);
     }
 
     /**
@@ -481,6 +501,40 @@ class SuppressionService
      * @param  array{sent: int, bounces: int, complaints: int}  $c
      * @return array{reason: string, details: array<string, mixed>}|null
      */
+    /**
+     * Automatic pause on hard bounces over the 24-hour window (2026-12-05):
+     * at AWS's 5% limit with 50+ bounces, or at the severe 20% line with 25+.
+     * Window only; the lifetime scope keeps its 1,000-send AWS backstop.
+     */
+    protected function bouncePause(string $scope, array $c): ?array
+    {
+        if ($scope !== 'window' || $c['sent'] < self::WINDOW_MIN_VOLUME || $c['bounces'] < 1) {
+            return null;
+        }
+
+        $rate = $c['bounces'] / $c['sent'];
+        $cfg = config('security.bounce_pause');
+
+        $severe = $c['bounces'] >= $cfg['severe_min'] && $rate >= $cfg['severe_rate'];
+        $pause = $c['bounces'] >= $cfg['min'] && $rate >= $cfg['rate'];
+        if (! $severe && ! $pause) {
+            return null;
+        }
+
+        $rule = $severe ? 'window_bounce_rate_severe' : 'window_bounce_rate_pause';
+
+        return [
+            'reason' => sprintf('Hard bounce rate %.2f%% in the last %d hours is over the limit (%d hard bounces).',
+                $rate * 100, self::WINDOW_HOURS, $c['bounces']),
+            'details' => ['rule' => $rule, 'window_hours' => self::WINDOW_HOURS]
+                + [
+                    'complaints' => $c['complaints'], 'bounces' => $c['bounces'], 'sent' => $c['sent'],
+                    'rate' => round($rate * 100, 2),
+                    'limit' => ($severe ? $cfg['severe_rate'] : $cfg['rate']) * 100,
+                ],
+        ];
+    }
+
     protected function severeComplaints(string $scope, array $c): ?array
     {
         $window = $scope === 'window';
@@ -572,6 +626,9 @@ class SuppressionService
             ->where('source', 'reputation')
             ->whereNull('lifted_at')
             ->get()
+            // A broadcast bounce-breaker review is about one list, which the
+            // account-wide rates can dilute: a person closes it, never this.
+            ->reject(fn (AccountRestriction $r) => in_array($r->details['rule'] ?? null, ['broadcast_bounce_rate', 'broadcast_staged'], true))
             ->each(fn (AccountRestriction $r) => $r->forceFill([
                 'lifted_at' => now(),
                 'lift_reason' => 'Rates back under the limit',
@@ -580,30 +637,52 @@ class SuppressionService
 
     /**
      * Tell the customer before a review does. Fires at half the published
-     * limit, deduped to once a day so a bad afternoon does not become a mail
-     * loop, and deliberately AFTER the review/pause branches - those already
-     * sent the louder email.
+     * limit in EITHER scope - the 24-hour window first, so one bad broadcast
+     * warns before it pauses, then the history since the last lift - deduped
+     * to once a day per metric so a bad afternoon does not become a mail loop,
+     * and deliberately AFTER the review/pause branches (those already sent the
+     * louder email). Carries the headroom: how many more at that volume would
+     * open a review, or pause sending while on probation.
+     *
+     * @param  array<string, array{sent: int, bounces: int, complaints: int}>  $scopes
      */
-    protected function warnIfClimbing(User $user, float $bounceRate, float $complaintRate): void
+    protected function warnIfClimbing(User $user, array $scopes): void
     {
         $factor = (float) config('notifications.reputation_warning_factor', 0.5);
 
-        [$metric, $rate, $limit] = match (true) {
-            $complaintRate > self::COMPLAINT_RATE_LIMIT * $factor => ['complaint', $complaintRate, self::COMPLAINT_RATE_LIMIT],
-            $bounceRate > self::BOUNCE_RATE_LIMIT * $factor => ['bounce', $bounceRate, self::BOUNCE_RATE_LIMIT],
-            default => [null, 0.0, 0.0],
-        };
+        foreach (['window', 'lifetime'] as $scope) {
+            $c = $scopes[$scope] ?? null;
+            $min = $scope === 'window' ? self::WINDOW_MIN_VOLUME : self::MIN_VOLUME_FOR_RATE;
+            if (! $c || $c['sent'] < $min) {
+                continue;
+            }
 
-        if ($metric === null) {
-            return;
+            foreach ([
+                ['complaint', $c['complaints'], self::COMPLAINT_RATE_LIMIT, self::MIN_COMPLAINTS_TO_PAUSE],
+                ['bounce', $c['bounces'], self::BOUNCE_RATE_LIMIT, self::MIN_BOUNCES],
+            ] as [$metric, $count, $limit, $minCount]) {
+                $rate = $count / $c['sent'];
+                if ($rate <= $limit * $factor) {
+                    continue;
+                }
+
+                $tripAt = max($minCount, (int) floor($limit * $c['sent']) + 1);
+
+                app(PlatformMailer::class)->send(
+                    $user,
+                    'reputation.warning',
+                    new ReputationWarning(
+                        $user, $metric, $rate, $limit,
+                        remaining: max(1, $tripAt - $count),
+                        window: $scope === 'window' ? sprintf('the last %d hours', self::WINDOW_HOURS) : 'your sending history',
+                        probation: $user->onProbation(),
+                    ),
+                    'rep:'.$metric.':'.now()->toDateString(),
+                );
+
+                return;
+            }
         }
-
-        app(PlatformMailer::class)->send(
-            $user,
-            'reputation.warning',
-            new ReputationWarning($user, $metric, $rate, $limit),
-            'rep:'.$metric.':'.now()->toDateString(),
-        );
     }
 
     /**
@@ -612,9 +691,31 @@ class SuppressionService
      */
     public function pause(User $user, string $reason, string $source = 'reputation', array $details = []): void
     {
-        if ($user->is_paused) {
+        if ($user->is_paused || $user->isSuspended()) {
             return;
         }
+
+        // A fourth reputation pause inside one streak suspends instead
+        // (AutoResume): three chances to fix the list, then a person decides.
+        // Not an abuse category, so domains are never blocklisted for it.
+        // Only a MILD rule converts: a phishing or severe pause stays a pause
+        // that needs an appeal, so an operator can still suspend it under an
+        // abuse category (which blocklists the domains).
+        if ($source === 'reputation') {
+            $strike = AutoResume::strikes($user) + 1;
+            if ($strike > AutoResume::MAX_STRIKES && in_array($details['rule'] ?? null, SelfResume::MILD_RULES, true)) {
+                $user->forceFill(User::suspendAttributes(
+                    'Paused '.$strike.' times within '.AutoResume::CLEAN_DAYS.' days. Last: '.$reason,
+                    SuspensionCategories::REPUTATION,
+                    $details + ['strike' => $strike],
+                ))->save();
+                Log::warning('User suspended after repeated reputation pauses', ['user' => $user->id, 'strike' => $strike, 'reason' => $reason, 'details' => $details]);
+
+                return;
+            }
+            $details += ['strike' => $strike];
+        }
+
         // is_paused/paused_* are operator-only (not mass-assignable).
         $user->forceFill(User::pauseAttributes($reason, $source, $details))->save();
         Log::warning('User auto-paused', ['user' => $user->id, 'source' => $source, 'reason' => $reason, 'details' => $details]);

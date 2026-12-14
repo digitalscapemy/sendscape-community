@@ -94,7 +94,7 @@ export default function RetrieveEmail() {
           Why the email was rejected or failed. <Code>null</Code> otherwise.
         </Field>
         <Field name="channel" type="string">
-          How it was sent: <Code>api</Code>, <Code>smtp</Code> or <Code>broadcast</Code>.
+          How it was sent: <Code>api</Code>, <Code>mcp</Code> (the hosted MCP server or the local <Code>sendscape-mcp</Code> package), <Code>smtp</Code>, <Code>broadcast</Code>, <Code>automation</Code> or <Code>sandbox</Code>.
         </Field>
         <Field name="created_at" type="string">
           When the email was sent, ISO 8601.

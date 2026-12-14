@@ -11,6 +11,7 @@ use App\Models\AutomationVersion;
 use App\Models\BroadcastRecipient;
 use App\Models\ContactUnsubscribe;
 use App\Models\DeferredSend;
+use App\Models\FastLaneRequest;
 use App\Models\InboundEmail;
 use App\Models\Invitation;
 use App\Models\Membership;
@@ -18,12 +19,15 @@ use App\Models\NotificationSend;
 use App\Models\QuotaCounter;
 use App\Models\SecurityEvent;
 use App\Models\SendLogEvent;
+use App\Models\SendStream;
 use App\Models\Upload;
 use App\Models\User;
 use App\Models\WebhookDelivery;
 use App\Support\AccountHooks;
+use App\Support\CredentialRevoker;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Self-service account deletion. Immediate and irreversible - the type-to-confirm
@@ -79,12 +83,27 @@ class AccountPurger
             // or kill switch is involved.
             $user->apiKeys()->delete();
             $user->smtpCredentials()->delete();
-            $user->tokens()->delete();
+
+            // Every PERSON credential too, on both branches: dashboard tokens,
+            // the API host's web session (it can approve new MCP clients),
+            // Passport MCP access + refresh tokens and the mcp_connections
+            // listing. The Passport tables have no FK to users, so the hard
+            // delete would not reach them either, and a tombstone would keep
+            // an assistant writing into a "deleted" account for weeks.
+            CredentialRevoker::revokeOtherSessions($user);
+            if (Schema::hasTable('oauth_auth_codes')) {
+                // An unexchanged code would mint a fresh token after the purge.
+                DB::table('oauth_auth_codes')->where('user_id', $user->id)->delete();
+            }
 
             // Before the domains: send_logs.domain_id is nullOnDelete, so the
             // other order would churn every row to null on the way out. The
             // timeline has no FK to the log (see its migration), so explicitly.
             DeferredSend::where('user_id', $user->id)->delete();
+            // Bulk guard streams carry a subject sample.
+            SendStream::where('user_id', $user->id)->delete();
+            // Fast lane evidence includes a sample email.
+            FastLaneRequest::where('user_id', $user->id)->delete();
             SendLogEvent::where('user_id', $user->id)->delete();
             $user->sendLogs()->delete();
             // Received mail: the raw objects went before the transaction
@@ -184,6 +203,21 @@ class AccountPurger
                 'github_id' => null,
                 'avatar' => null,
                 'remember_token' => null,
+                // Identifying signals a tombstone has no reason to keep. Tax
+                // and audit retention needs the row, its payments and the
+                // billing country - not where the person signed in from, their
+                // browser fingerprint or their 2FA secret. Coarse aggregates
+                // (signup_country/channel/platform) stay for reporting.
+                'signup_ip' => null,
+                'signup_visitor' => null,
+                'signup_attribution' => null,
+                'last_login_ip' => null,
+                'newsletter_consent_ip' => null,
+                'email_verification_code' => null,
+                'two_factor_secret' => null,
+                'two_factor_recovery_codes' => null,
+                'two_factor_confirmed_at' => null,
+                'two_factor_last_timestep' => null,
                 'purged_at' => now(),
                 'is_paused' => true,
                 'paused_reason' => 'Account deleted by the customer.',

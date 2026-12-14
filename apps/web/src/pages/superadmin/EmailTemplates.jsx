@@ -166,7 +166,10 @@ const BRAND_FIELDS = [
   { key: 'logo_url', label: 'Logo URL', hint: 'PNG on a transparent background, shown white-on-dark in the header at 148px wide. Use https.' },
   { key: 'accent_color', label: 'Accent colour', hint: 'Buttons and links. Hex, e.g. #6d28d9.' },
   { key: 'footer_text', label: 'Footer line', hint: 'The first line of every footer.' },
-  { key: 'support_email', label: 'Support address', hint: 'Linked in every footer as "Questions?".' },
+  { key: 'support_email', label: 'Support address', hint: 'Linked in every footer as "Questions?". Support mail is sent from it, and every reply comes back to it.' },
+  { key: 'founder_name', label: 'Founder name', hint: 'Signs welcome and product news: "Mikhail from Sendscape".' },
+  { key: 'founder_email', label: 'Founder address', hint: 'From address of welcome mail. Replies still go to the support address. Route it to a mailbox too.' },
+  { key: 'support_name', label: 'Support name', hint: 'Signs pause, review, appeal and domain-move mail: "Wan from Sendscape". Security, billing and codes stay from the brand.' },
 ]
 
 function BrandingForm() {

@@ -2,8 +2,8 @@
 
 namespace App\Models;
 
-use App\Exceptions\SendRejected;
 use App\Contracts\QuotaPolicy;
+use App\Exceptions\SendRejected;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -119,6 +119,23 @@ class QuotaCounter extends Model
         return static::where('user_id', $userId)->where('period', $period)->where('period_key', $key);
     }
 
+    /**
+     * The most extra-email allowance pay-as-you-go may buy in one period:
+     * overage_cap_percent of the monthly limit (Resend: default 400%, i.e. up
+     * to 5x the quota in all). Once reached, sending stops until the period
+     * resets, exactly like a monthly refusal.
+     */
+    public static function overageCeiling(User $user, int $monthlyLimit): int
+    {
+        $pct = (int) ($user->overage_cap_percent ?: config('sending.overage_cap.default', 400));
+
+        // Extra emails are sold in whole blocks, so the cap is whole blocks
+        // too - rounded up, and never less than one block per 100%.
+        $blocks = max(intdiv($pct, 100), (int) ceil($monthlyLimit * $pct / 100 / self::OVERAGE_BLOCK_EMAILS));
+
+        return $blocks * self::OVERAGE_BLOCK_EMAILS;
+    }
+
     /** "Extra emails" are sold in blocks of this many sends. */
     public const OVERAGE_BLOCK_EMAILS = 1000;
 
@@ -196,6 +213,13 @@ class QuotaCounter extends Model
                 // part-way throws, and the transaction rolls back the blocks
                 // already bought - all or nothing.
                 $blocks = (int) ceil($short / self::OVERAGE_BLOCK_EMAILS);
+
+                // The overage cap: never buy past overage_cap_percent of the
+                // monthly limit. Over it the send is refused like any other
+                // monthly refusal and sending waits for the next period.
+                if ($extra + $blocks * self::OVERAGE_BLOCK_EMAILS > static::overageCeiling($lockedUser ?? $user, $monthlyLimit)) {
+                    throw SendRejected::overageCapReached();
+                }
 
                 for ($i = 0; $i < $blocks; $i++) {
                     $purchased = $lockedUser !== null
@@ -307,6 +331,33 @@ class QuotaCounter extends Model
         $key = static::marketingMonthKey();
         static::ensureRow($user->id, 'mkt_month', $key);
         static::counter($user->id, 'mkt_month', $key)->update(['count' => DB::raw('count + 1')]);
+    }
+
+    /**
+     * Take one unit of the free-tier marketing cap BEFORE the send. One
+     * conditional UPDATE (`count < cap`), so two workers on the same account
+     * can never both take the last unit - a read-then-increment could.
+     * Returns the month key charged (hand it back to releaseMarketingFor()
+     * if the send does not go out), or null when the cap is reached.
+     */
+    public static function reserveMarketingFor(User $user, int $cap): ?string
+    {
+        $key = static::marketingMonthKey();
+        static::ensureRow($user->id, 'mkt_month', $key);
+
+        $taken = static::counter($user->id, 'mkt_month', $key)
+            ->where('count', '<', $cap)
+            ->update(['count' => DB::raw('count + 1')]);
+
+        return $taken > 0 ? $key : null;
+    }
+
+    /** Return a unit taken by reserveMarketingFor() to the month it came from. */
+    public static function releaseMarketingFor(User $user, string $key): void
+    {
+        static::counter($user->id, 'mkt_month', $key)
+            ->where('count', '>', 0)
+            ->update(['count' => DB::raw('count - 1')]);
     }
 
     /**

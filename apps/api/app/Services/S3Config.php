@@ -7,7 +7,7 @@ use App\Models\Setting;
 
 /**
  * Amazon S3 - where received mail lands (SES writes it) and is stored. The
- * ChipConfig resolution model: superadmin-saved DB settings win, env is the
+ * GoogleAuthConfig resolution model: superadmin-saved DB settings win, env is the
  * fallback (SES_INBOUND_BUCKET, SNS_INBOUND_TOPIC_ARN).
  *
  * The keys are optional: blank means the AWS keys SES already sends with

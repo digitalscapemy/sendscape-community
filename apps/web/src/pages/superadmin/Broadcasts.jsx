@@ -15,6 +15,7 @@ import { formatDateTime } from '../../lib/dates'
 // Broadcast lifecycle on StatusPill tones - same mapping as the customer list.
 const BROADCAST_PILL = {
   draft: { status: 'draft', label: 'Draft' },
+  paused: { status: 'paused', label: 'Paused' },
   scheduled: { status: 'accepted', label: 'Scheduled' },
   sending: { status: 'pending', label: 'Sending' },
   sent: { status: 'delivered', label: 'Sent' },

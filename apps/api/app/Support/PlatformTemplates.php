@@ -166,6 +166,13 @@ class PlatformTemplates
                     'restricted_at' => ['When it happened', '13 Nov 2026, 14:05 (UTC)'],
                     'overview_url' => ['Dashboard overview', 'https://sendscape.ai/user'],
                     'suppressions_url' => ['Suppressions page', 'https://sendscape.ai/user/suppressions'],
+                    'bounces_url' => ['Bounced addresses', 'https://sendscape.ai/user/suppressions?tab=bounced'],
+                    'strike_number' => ['Which reputation pause this is in the last 30 days (may be empty)', '2'],
+                    'strike_max' => ['Pauses allowed before a suspension (may be empty)', '3'],
+                    'final_warning' => ['"1" on the last pause before a suspension (may be empty)', ''],
+                    'auto_resume_at' => ['When sending resumes by itself (may be empty)', '14 Nov 2026, 14:05 (Asia/Kuala_Lumpur)'],
+                    'top_domain' => ['Final warning only: the sending domain with the most complaints/bounces in the 24h before the pause (may be empty)', 'news.example.com'],
+                    'top_broadcast' => ['Final warning only: the broadcast with the most complaints/bounces, by subject (may be empty)', 'November newsletter'],
                 ],
             ],
             'account.operator_message' => [
@@ -206,11 +213,12 @@ class PlatformTemplates
                     'restricted_at' => ['When it happened', '16 Nov 2026, 02:42 (Asia/Kuala_Lumpur)'],
                     'overview_url' => ['Dashboard overview', 'https://sendscape.ai/user'],
                     'suppressions_url' => ['Suppressions page', 'https://sendscape.ai/user/suppressions'],
+                    'bounces_url' => ['Bounced addresses', 'https://sendscape.ai/user/suppressions?tab=bounced'],
                 ],
             ],
             'account.resumed' => [
                 'category' => 'account', 'label' => 'Sending restored',
-                'description' => 'A pause was lifted by an operator (an approved appeal sends "Appeal decided" instead). Says broadcasts stopped by the pause do not continue on their own.',
+                'description' => 'A pause was lifted by an operator or automatically after 24 hours (an approved appeal sends "Appeal decided" instead). Carries the probation that follows. Says broadcasts stopped by the pause do not continue on their own.',
                 'subject' => 'Sending is restored on your Sendscape account',
                 'preheader' => 'The pause has been lifted - you can send again.',
                 'can_disable' => false,
@@ -219,6 +227,9 @@ class PlatformTemplates
                     'overview_url' => ['Dashboard overview', 'https://sendscape.ai/user'],
                     'broadcasts_url' => ['Broadcasts page', 'https://sendscape.ai/user/broadcasts'],
                     'health_url' => ['Account health page', 'https://sendscape.ai/user/health'],
+                    'probation_until' => ['Probation end date (may be empty)', '15 Nov 2026'],
+                    'probation_daily_limit' => ['Daily cap during probation (may be empty)', '1,250'],
+                    'chances_left' => ['Further pauses that still lift by themselves (may be empty)', '2'],
                 ],
             ],
             'account.suspended' => [
@@ -305,6 +316,21 @@ class PlatformTemplates
                 ],
             ],
 
+            'policies.updated' => [
+                'category' => 'account', 'label' => 'Policies updated',
+                'description' => 'One notice listing every policy in an announcement (Terms, Acceptable Use, Sending Rules, Enforcement). Customers can turn these off in Settings; they then see a dashboard notice instead.',
+                'subject' => 'We updated {{policy_names}}',
+                'preheader' => 'Effective {{effective_date}}.',
+                'can_disable' => false,
+                'vars' => $user + [
+                    'policy_names' => ['Policy names, joined', 'our Terms of Service and Acceptable Use Policy'],
+                    'policy_list' => ['Linked list of the policies (HTML)', '<ul><li><a href="https://sendscape.ai/terms">Terms of Service</a> - effective 7 Dec 2026</li></ul>', true],
+                    'effective_date' => ['Effective date (the latest one)', '7 Dec 2026'],
+                    'summary' => ['What changed', 'Clearer rules on rate limits and a new Data Processing Agreement.'],
+                    'preferences_url' => ['Page to stop these emails', 'https://sendscape.ai/email-preferences/usr_sample?topic=policy-updates'],
+                ],
+            ],
+
             // ---- Security -----------------------------------------------
             'security.password_reset' => [
                 'category' => 'security', 'label' => 'Password reset',
@@ -329,11 +355,12 @@ class PlatformTemplates
             'security.two_factor_disabled' => self::security('Two-factor turned off', 'Two-factor authentication was turned off', $security),
             'security.two_factor_locked' => self::security('Two-factor sign-in locked', 'Repeated wrong two-factor codes on your account', $security),
             'security.two_factor_codes_regenerated' => self::security('Recovery codes replaced', 'Your recovery codes were replaced', $security),
+            'security.two_factor_codes_viewed' => self::security('Recovery codes viewed', 'Your recovery codes were viewed', $security),
 
             // ---- Sending ------------------------------------------------
             'reputation.warning' => [
                 'category' => 'sending', 'label' => 'Reputation warning',
-                'description' => 'Bounce or complaint rate has reached half of the published limit (over it, the account goes under review).',
+                'description' => 'Bounce or complaint rate has reached half of the published limit, in the last 24 hours or since the last lift (over it, the account goes under review, or pauses while on probation).',
                 'subject' => 'Your {{metric}} rate is climbing',
                 'preheader' => 'Currently {{rate_percent}}% - the limit is {{limit_percent}}%.',
                 'can_disable' => true,
@@ -342,6 +369,11 @@ class PlatformTemplates
                     'rate_percent' => ['Current rate (%)', '2.6'],
                     'limit_percent' => ['Published limit (%) - over it the account goes under review', '4'],
                     'overview_url' => ['Dashboard overview', 'https://sendscape.ai/user'],
+                    'remaining' => ['How many more at the same volume cross the limit (may be empty)', '3'],
+                    'noun' => ['"spam complaint(s)" or "hard bounce(s)"', 'hard bounces'],
+                    'window' => ['Which numbers: "the last 24 hours" or "your sending history" (may be empty)', 'the last 24 hours'],
+                    'probation' => ['"1" while on probation - the limit then pauses sending (may be empty)', ''],
+                    'health_url' => ['Account health page', 'https://sendscape.ai/user/health'],
                 ],
             ],
             'quota.warning' => self::quota('Quota 80% used', 'You have used 80% of your monthly email limit', 'Sending stops when the limit is reached.'),
@@ -383,6 +415,59 @@ class PlatformTemplates
                     'domain' => ['The domain', 'example.com'],
                     'delete_on' => ['Removal date', '20 Nov 2026'],
                     'days_left' => ['Days until removal', '3'],
+                    'domain_url' => ['Domain page', 'https://sendscape.ai/user/domains/12'],
+                ],
+            ],
+            'domain.region_moved' => [
+                'category' => 'sending', 'label' => 'Domain moved to another region',
+                'description' => 'An operator moved a domain to another sending region; the customer must update its DNS records.',
+                'subject' => 'Action needed: update the DNS records for {{domain}}',
+                'preheader' => 'Sending resumes as soon as the new records are live.',
+                'can_disable' => false,
+                'vars' => [
+                    'user_name' => ['Recipient name', 'Alex Tan'],
+                    'domain' => ['The domain', 'example.com'],
+                    'from_region' => ['Old region', 'North Virginia'],
+                    'to_region' => ['New region', 'Singapore'],
+                    'domain_url' => ['Domain page', 'https://sendscape.ai/user/domains/12'],
+                ],
+            ],
+            'fast_lane.approved' => [
+                'category' => 'sending', 'label' => 'Fast lane approved',
+                'description' => 'An operator approved a fast lane request for a sending domain.',
+                'subject' => 'Fast lane is on for {{domain}}',
+                'preheader' => 'Mail from {{domain}} now goes out as fast as your plan allows.',
+                'can_disable' => false,
+                'vars' => [
+                    'user_name' => ['Recipient name', 'Alex Tan'],
+                    'domain' => ['The domain', 'example.com'],
+                    'note' => ['Optional note from the reviewer (may be empty)', 'Welcome aboard.'],
+                    'domain_url' => ['Domain page', 'https://sendscape.ai/user/domains/12'],
+                ],
+            ],
+            'fast_lane.rejected' => [
+                'category' => 'sending', 'label' => 'Fast lane not approved',
+                'description' => 'An operator rejected a fast lane request for a sending domain.',
+                'subject' => 'Your fast lane request for {{domain}}',
+                'preheader' => 'We could not approve it this time - here is why.',
+                'can_disable' => false,
+                'vars' => [
+                    'user_name' => ['Recipient name', 'Alex Tan'],
+                    'domain' => ['The domain', 'example.com'],
+                    'note' => ['Why it was not approved', 'Please add a working unsubscribe link.'],
+                    'domain_url' => ['Domain page', 'https://sendscape.ai/user/domains/12'],
+                ],
+            ],
+            'fast_lane.revoked' => [
+                'category' => 'sending', 'label' => 'Fast lane switched off',
+                'description' => 'Sendscape support switched fast lane off for a domain. Automatic switch-offs (review, pause, suspension) send no email.',
+                'subject' => 'Fast lane is off for {{domain}}',
+                'preheader' => 'Your account is fine and your mail still sends, at the normal pace.',
+                'can_disable' => false,
+                'vars' => [
+                    'user_name' => ['Recipient name', 'Alex Tan'],
+                    'domain' => ['The domain', 'example.com'],
+                    'note' => ['Why it was switched off', 'Switched off by Sendscape support.'],
                     'domain_url' => ['Domain page', 'https://sendscape.ai/user/domains/12'],
                 ],
             ],
@@ -512,6 +597,20 @@ class PlatformTemplates
                     'review_url' => ['Review page', 'https://sendscape.ai/superadmin/appeals/5'],
                 ],
             ],
+            'internal.appeal_replied' => [
+                'category' => 'internal', 'label' => 'Appeal reply',
+                'description' => 'Sent to the Trust & Safety inbox when a customer replies on an open appeal.',
+                'subject' => '[Appeal {{reference}}] Reply from {{account_email}}',
+                'preheader' => 'The customer answered on their appeal.',
+                'can_disable' => true,
+                'vars' => [
+                    'reference' => ['Appeal reference', 'APL-7K3Q9X'],
+                    'account_email' => ['Account email', 'owner@acme.example'],
+                    'account_id' => ['Account id', '42'],
+                    'message' => ['What the customer wrote', 'Here is the signup form our contacts used.'],
+                    'review_url' => ['Review page', 'https://sendscape.ai/superadmin/appeals/5'],
+                ],
+            ],
         ];
     }
 
@@ -584,5 +683,4 @@ class PlatformTemplates
             ],
         ];
     }
-
 }

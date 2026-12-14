@@ -7,6 +7,7 @@ use App\Mcp\Concerns\ActsForAccount;
 use App\Mcp\Concerns\HandlesToolErrors;
 use App\Services\SendCore;
 use App\Support\EmailPayload;
+use App\Support\SendChannel;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -70,7 +71,7 @@ class SendEmailTool extends Tool
 
             $data = EmailPayload::validate($this->withChatFiles($request->all()));
             $this->assertKeyMaySendFrom($context->apiKey, $context->account, $data['from']);
-            $log = $this->core->send($context->account, $data, channel: 'api');
+            $log = $this->core->send($context->account, $data, channel: SendChannel::MCP);
 
             return Response::structured([
                 'id' => $log->id,

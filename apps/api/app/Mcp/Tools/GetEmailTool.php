@@ -35,7 +35,10 @@ class GetEmailTool extends Tool
             $context = $this->context();
             $request->validate(['id' => ['required', 'integer']]);
 
-            $log = $context->account->sendLogs()->findOrFail($request->get('id'));
+            // A domain-bound key reads only its own domain's mail.
+            $log = $context->account->sendLogs()
+                ->when($context->boundDomainId(), fn ($q, $domainId) => $q->where('domain_id', $domainId))
+                ->findOrFail($request->get('id'));
 
             return Response::structured($log->presentPublic());
         });

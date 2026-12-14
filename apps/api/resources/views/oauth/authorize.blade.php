@@ -8,6 +8,11 @@
      */
     $clientName = $client->name ?? 'An application';
     $accounts = \App\Http\Controllers\McpOAuthController::accountsFor($user);
+    // Every client here came through open Dynamic Client Registration (no
+    // owner): its name is self-asserted, so it is labelled unverified and the
+    // real destination of the code is shown next to it (phishing guard).
+    $unverified = empty($client->owner_id);
+    $target = \App\Http\Controllers\McpOAuthController::redirectTarget($request, $client);
 @endphp
 @extends('oauth.layout')
 
@@ -16,6 +21,19 @@
 @section('content')
     <h1>Connect {{ $clientName }}</h1>
     <p class="sub"><b>{{ $clientName }}</b> wants to use your Sendscape account.</p>
+
+    <div class="notice">
+        @if ($unverified)
+            <span class="badge">Unverified app</span>
+            <p>Sendscape has not verified this app. Its name was supplied by the app itself.</p>
+        @endif
+        <p>After you connect, you will be sent to:</p>
+        <p class="target">{{ $target['display'] }}</p>
+        @if ($target['local'])
+            <p>This is an app on this device.</p>
+        @endif
+        <p>Only connect if you started this from an app you trust and the address above belongs to it.</p>
+    </div>
     <p class="who">Signed in as <b>{{ $user->name }}</b> ({{ $user->email }})</p>
 
     @if ($errors->any())

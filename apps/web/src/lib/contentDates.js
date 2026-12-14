@@ -50,7 +50,7 @@ export const DOCS_DATES = {
   },
   attachments: {
     published: '2026-10-29',
-    updated: '2026-11-08'
+    updated: '2026-12-02'
   },
   automations: {
     published: '2026-11-01',
@@ -62,7 +62,7 @@ export const DOCS_DATES = {
   },
   broadcasts: {
     published: '2026-10-29',
-    updated: '2026-11-08'
+    updated: '2026-11-25'
   },
   contacts: {
     published: '2026-10-29',
@@ -74,7 +74,7 @@ export const DOCS_DATES = {
   },
   deliverability: {
     published: '2026-10-29',
-    updated: '2026-11-16'
+    updated: '2026-11-25'
   },
   'domain-not-verifying': {
     published: '2026-10-29',
@@ -82,7 +82,7 @@ export const DOCS_DATES = {
   },
   'email-not-arriving': {
     published: '2026-10-29',
-    updated: '2026-11-10'
+    updated: '2026-11-25'
   },
   'http-api': {
     published: '2026-10-29',
@@ -98,7 +98,7 @@ export const DOCS_DATES = {
   },
   mcp: {
     published: '2026-10-29',
-    updated: '2026-11-08'
+    updated: '2026-12-02'
   },
   'mcp-local': {
     published: '2026-11-06',
@@ -110,7 +110,7 @@ export const DOCS_DATES = {
   },
   quickstart: {
     published: '2026-10-29',
-    updated: '2026-10-29'
+    updated: '2026-11-25'
   },
   quotas: {
     published: '2026-10-29',
@@ -186,7 +186,7 @@ export const DOCS_DATES = {
   },
   suppressions: {
     published: '2026-10-29',
-    updated: '2026-10-29'
+    updated: '2026-11-25'
   },
   tags: {
     published: '2026-10-29',
@@ -206,7 +206,7 @@ export const DOCS_DATES = {
   },
   'verify-domain': {
     published: '2026-10-29',
-    updated: '2026-11-08'
+    updated: '2026-11-25'
   },
   webhooks: {
     published: '2026-10-29',
@@ -251,11 +251,29 @@ export const SEO_PAGES_PUBLISHED = {
   '/compare/sparkpost': '2026-11-06'
 }
 
+// SEO and compare pages by path: last commit that changed the page entry.
+export const SEO_PAGES_UPDATED = {
+  '/compare/sendgrid': '2026-11-19',
+  '/compare/mailgun': '2026-11-19',
+  '/compare/resend': '2026-11-19',
+  '/compare/postmark': '2026-11-19',
+  '/compare/amazon-ses': '2026-11-19',
+  '/compare/brevo': '2026-11-19',
+  '/compare/mailjet': '2026-11-19',
+  '/compare/mailersend': '2026-11-19',
+  '/compare/smtp2go': '2026-11-19',
+  '/compare/sparkpost': '2026-11-19',
+  '/smtp-relay': '2026-11-19',
+  '/transactional-email-api': '2026-11-19',
+  '/email-marketing': '2026-10-29',
+  '/compare': '2026-11-06'
+}
+
 // Every other code-defined public page, by path.
 export const PAGE_DATES = {
   '/': {
     published: '2026-06-30',
-    updated: '2026-11-19'
+    updated: '2026-11-25'
   },
   '/pricing': {
     published: '2026-08-29',
@@ -267,7 +285,7 @@ export const PAGE_DATES = {
   },
   '/blog': {
     published: '2026-10-22',
-    updated: '2026-10-22'
+    updated: '2026-11-25'
   },
   '/guides': {
     published: '2026-10-26',
@@ -283,22 +301,30 @@ export const PAGE_DATES = {
   },
   '/terms': {
     published: '2026-07-18',
-    updated: '2026-11-16'
+    updated: '2026-12-07'
   },
   '/privacy': {
     published: '2026-07-18',
-    updated: '2026-11-08'
+    updated: '2026-12-07'
   },
   '/policies/acceptable-use': {
     published: '2026-11-13',
-    updated: '2026-11-16'
+    updated: '2026-12-07'
   },
   '/policies/sending-health': {
     published: '2026-11-13',
-    updated: '2026-11-16'
+    updated: '2026-12-07'
   },
   '/policies/enforcement': {
     published: '2026-11-13',
-    updated: '2026-11-16'
+    updated: '2026-12-07'
+  },
+  '/policies/subprocessors': {
+    published: '2026-12-07',
+    updated: '2026-12-07'
+  },
+  '/policies/dpa': {
+    published: '2026-12-07',
+    updated: '2026-12-07'
   }
 }

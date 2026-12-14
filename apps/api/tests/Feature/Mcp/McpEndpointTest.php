@@ -123,6 +123,32 @@ class McpEndpointTest extends McpTestCase
             ->assertJsonPath('result.isError', true);
     }
 
+    public function test_a_domain_bound_key_reads_only_its_own_domains_sent_mail(): void
+    {
+        $user = User::factory()->create();
+        $one = $this->verifiedDomain($user, 'one.com');
+        $two = $this->verifiedDomain($user, 'two.com');
+        [, $plaintext] = ApiKey::mint($user, 'bound', domainId: $one->id);
+
+        foreach ([$one, $two] as $domain) {
+            SendLog::create([
+                'user_id' => $user->id, 'domain_id' => $domain->id, 'from_address' => "hi@{$domain->domain}",
+                'to_address' => 'c@d.com', 'subject' => "sent from {$domain->domain}", 'channel' => 'api', 'status' => 'delivered',
+            ]);
+        }
+        $foreign = SendLog::where('domain_id', $two->id)->sole();
+
+        $this->callTool($plaintext, 'list_emails')->assertOk()
+            ->assertSee('sent from one.com')->assertDontSee('sent from two.com');
+        $this->callTool($plaintext, 'get_email', ['id' => $foreign->id])
+            ->assertJsonPath('result.isError', true)->assertSee('Not found');
+
+        // An unbound key still reads the whole account.
+        [, $unbound] = ApiKey::mint($user, 'unbound');
+        $this->callTool($unbound, 'list_emails')->assertSee('sent from one.com')->assertSee('sent from two.com');
+        $this->callTool($unbound, 'get_email', ['id' => $foreign->id])->assertJsonPath('result.isError', false);
+    }
+
     public function test_suspended_and_unverified_accounts_are_refused(): void
     {
         $suspended = User::factory()->create();

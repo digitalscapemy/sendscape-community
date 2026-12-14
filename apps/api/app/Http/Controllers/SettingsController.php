@@ -9,6 +9,7 @@ use App\Services\SecurityLog;
 use App\Support\AccountHooks;
 use App\Support\AccountTime;
 use App\Support\CredentialRevoker;
+use App\Support\DashboardToken;
 use App\Support\NotificationCatalog;
 use App\Support\QuotaTimezone;
 use App\Support\Timezones;
@@ -235,10 +236,20 @@ class SettingsController extends Controller
 
         $rules = ['password' => ['required', 'string', 'min:8', 'confirmed']];
 
-        // Google-only accounts have no password yet - this is their
-        // "set password" path, so there is nothing current to confirm.
+        // Google/GitHub-only accounts have no password yet - this is their
+        // "set password" path, so there is nothing current to confirm. A first
+        // password is a NEW way in, though, so a long-lived or stolen session
+        // must not be able to add one: the session has to be a fresh sign-in
+        // through the provider (the step-up such an account can perform).
         if (! is_null($user->password)) {
             $rules['current_password'] = ['required', 'current_password:sanctum'];
+        } else {
+            abort_unless(
+                DashboardToken::signedInRecently($user),
+                403,
+                'For your security, sign out and sign in again with Google or GitHub, then set your password within '
+                    .DashboardToken::RECENT_SIGNIN_MINUTES.' minutes.'
+            );
         }
 
         $data = $request->validate($rules);

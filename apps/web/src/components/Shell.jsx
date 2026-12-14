@@ -5,6 +5,7 @@ import { Menu, Search } from 'lucide-react'
 import ThemeToggle from './ThemeToggle'
 import UserMenu from './UserMenu'
 import PendingInvitations from './PendingInvitations'
+import SendingNotice from './SendingNotice'
 import Logo from './Logo'
 import CommandPalette from './CommandPalette'
 import SidebarSpace from './SidebarSpace'
@@ -22,7 +23,8 @@ const spring = { type: 'spring', stiffness: 500, damping: 35 }
 // plus a subtle hover fill, content nudge, and the icon's own move. Restrained, not flashy.
 // `match` (sidebar sections) widens "active" to any of those paths, so the
 // pill stays put while you move between a section's tabs.
-function NavItem({ to, label, icon: Icon, end, match, layoutId, onNavigate }) {
+// `count` (optional) shows a number pill on the right - e.g. open appeals.
+function NavItem({ to, label, icon: Icon, end, match, count, layoutId, onNavigate }) {
   const { pathname } = useLocation()
   const inSection = match?.some((p) => pathname === p || pathname.startsWith(`${p}/`))
   return (
@@ -48,7 +50,15 @@ function NavItem({ to, label, icon: Icon, end, match, layoutId, onNavigate }) {
               }`}
             >
               <Icon className="h-5 w-5" />
-              {label}
+              <span className="flex-1">{label}</span>
+              {count > 0 && (
+                <span
+                  className="min-w-5 rounded-full bg-danger px-1.5 py-0.5 text-center text-[11px] font-semibold leading-none text-white tabular-nums"
+                  aria-label={`${count} waiting`}
+                >
+                  {count > 99 ? '99+' : count}
+                </span>
+              )}
             </motion.div>
           </>
         )
@@ -57,7 +67,7 @@ function NavItem({ to, label, icon: Icon, end, match, layoutId, onNavigate }) {
   )
 }
 
-export default function Shell({ nav, layoutId, badge, navExtra, sidebarWidget, contentKey = '' }) {
+export default function Shell({ nav, layoutId, badge, navExtra, sidebarWidget, notice = null, contentKey = '' }) {
   const [open, setOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const { pathname } = useLocation()
@@ -170,6 +180,10 @@ export default function Shell({ nav, layoutId, badge, navExtra, sidebarWidget, c
                 the email may have been lost, and joining must stay a
                 deliberate act rather than something that happens on signup. */}
             <PendingInvitations />
+            {/* Pause (and when it lifts) or probation, on every page. */}
+            <SendingNotice />
+            {/* Edition notice (Cloud: mail held for brand verification). */}
+            {notice}
             {/* Keyed by route: a page that throws while rendering shows the
                 fallback, and navigating anywhere else recovers on its own. */}
             {/* contentKey: AppShell passes the account id, so switching

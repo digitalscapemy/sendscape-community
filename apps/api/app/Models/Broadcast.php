@@ -30,6 +30,7 @@ class Broadcast extends Model
         'sent_count' => 0,
         'failed_count' => 0,
         'skipped_count' => 0,
+        'stage' => 0,
     ];
 
     protected function casts(): array
@@ -42,6 +43,10 @@ class Broadcast extends Model
             'sent_count' => 'integer',
             'failed_count' => 'integer',
             'skipped_count' => 'integer',
+            'stage' => 'integer',
+            'stage_completed_at' => 'datetime',
+            'staged_since' => 'datetime',
+            'resume_count' => 'integer',
         ];
     }
 
@@ -181,6 +186,9 @@ class Broadcast extends Model
             'failed_count' => $this->failed_count,
             'skipped_count' => $this->skipped_count,
             'error' => $this->error,
+            // Staged sending (StagedSending): which wave, and whether it is
+            // waiting for the last wave's results. Null = not staged.
+            'staging' => \App\Services\StagedSending::present($this),
             'sent_at' => $this->sent_at,
             'scheduled_at' => $this->scheduled_at,
             'started_at' => $this->started_at,

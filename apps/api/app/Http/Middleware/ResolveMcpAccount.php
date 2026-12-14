@@ -37,6 +37,12 @@ class ResolveMcpAccount
             return $this->deny('unauthenticated', 'Sign in again.', 401);
         }
 
+        // A deleted account's tombstone: AccountPurger revokes its tokens, but
+        // nothing may ever act as one, whatever credential slipped through.
+        if ($user->isPurged()) {
+            return $this->deny('unauthenticated', 'This account has been deleted.', 401);
+        }
+
         if ($user->isSuspended() && ! $user->is_superadmin) {
             return $this->deny('account_suspended', 'This account has been suspended. Contact '.Brand::supportEmail().'.');
         }

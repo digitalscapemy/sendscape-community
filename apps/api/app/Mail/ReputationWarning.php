@@ -16,6 +16,11 @@ class ReputationWarning extends PlatformMail
         public string $metric,
         public float $rate,
         public float $limit,
+        // How many more at the same volume cross the limit; null on legacy rows.
+        public ?int $remaining = null,
+        public string $window = '',
+        // On probation the published limit pauses sending instead of opening a review.
+        public bool $probation = false,
     ) {}
 
     public function templateKey(): string
@@ -31,6 +36,13 @@ class ReputationWarning extends PlatformMail
             'rate_percent' => (string) round($this->rate * 100, 2),
             'limit_percent' => (string) round($this->limit * 100, 2),
             'overview_url' => DashboardUrl::to(),
+            'remaining' => $this->remaining !== null ? static::num($this->remaining) : '',
+            'noun' => $this->metric === 'complaint'
+                ? ($this->remaining === 1 ? 'spam complaint' : 'spam complaints')
+                : ($this->remaining === 1 ? 'hard bounce' : 'hard bounces'),
+            'window' => $this->window,
+            'probation' => $this->probation ? '1' : '',
+            'health_url' => DashboardUrl::to('/health'),
         ];
     }
 }

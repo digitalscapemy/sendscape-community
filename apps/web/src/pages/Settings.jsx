@@ -211,6 +211,12 @@ const NOTIFICATION_ROWS = [
       'Occasional product news and deliverability tips from Sendscape. Unsubscribe any time.',
   },
   {
+    key: 'policy_updates',
+    label: 'Policy updates',
+    description:
+      'An email when our Terms or other policies change. Turn it off and we show the change in your dashboard instead, where you confirm you have read it.',
+  },
+  {
     key: 'usage_digest',
     label: 'Monthly usage report',
     description:

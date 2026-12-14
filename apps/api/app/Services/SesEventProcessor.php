@@ -138,20 +138,43 @@ class SesEventProcessor
 
     /**
      * Built-in automation triggers: sendscape:email.opened / .clicked for the
-     * contact the message went to. A no-op unless an automation listens.
+     * contact the message went to, except mail an automation sent. A no-op
+     * unless an automation listens.
      */
     protected function automationEvent(SendLog $log, string $type, array $detail): void
     {
+        // Never for mail an automation sent: an automation triggered by
+        // opens would otherwise feed itself (an auto-open from a mail
+        // privacy proxy -> another email -> another auto-open...). The
+        // customer webhook above still fires.
         $contact = Contact::where('user_id', $log->user_id)
             ->where('email', Contact::normalizeEmail((string) $log->to_address))
             ->first();
 
-        app(EventIngress::class)->emitBuiltIn($log->user, "sendscape:email.{$type}", $contact, array_filter([
+        $event = "sendscape:email.{$type}";
+        $payload = array_filter([
             'email_id' => $log->id,
             'subject' => $log->subject,
             'link' => $detail['link'] ?? null,
             'bot' => $detail['bot'] ?? null,
-        ], fn ($v) => $v !== null));
+        ], fn ($v) => $v !== null);
+
+        if ($log->channel === 'automation') {
+            // Automation mail: only end a "wait until opened/clicked" step
+            // already parked for it; never enrol a new run (no self-feeding).
+            $engine = app(AutomationEngine::class);
+            if ($contact && $log->user && $engine->isAwaited($log->user, $event, $contact)) {
+                try {
+                    $engine->ingest($log->user, $event, $contact, $payload, 'system', enrol: false);
+                } catch (\Throwable $e) {
+                    report($e);
+                }
+            }
+
+            return;
+        }
+
+        app(EventIngress::class)->emitBuiltIn($log->user, $event, $contact, $payload);
     }
 
     /**

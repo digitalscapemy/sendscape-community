@@ -140,7 +140,7 @@ class PlatformMailerTest extends TestCase
 
             $this->assertContains(
                 $event['category'],
-                ['operational', 'security', 'product_news', 'usage_digest'],
+                ['operational', 'security', 'product_news', 'usage_digest', 'policy_updates'],
                 "[{$key}] has an unknown category."
             );
             $this->assertIsBool($event['always'], "[{$key}] has a non-boolean always flag.");

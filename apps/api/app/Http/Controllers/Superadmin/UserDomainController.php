@@ -3,9 +3,13 @@
 namespace App\Http\Controllers\Superadmin;
 
 use App\Http\Controllers\Controller;
+use App\Mail\DomainRegionMoved;
 use App\Models\Domain;
 use App\Models\User;
+use App\Services\DomainHealth;
 use App\Services\DomainManager;
+use App\Services\FastLane;
+use App\Services\PlatformMailer;
 use App\Services\PolicyAcceptances;
 use App\Services\SecurityLog;
 use Illuminate\Http\JsonResponse;
@@ -67,6 +71,32 @@ class UserDomainController extends Controller
         return response()->json(['data' => $this->domains->present($domain->fresh())]);
     }
 
+    /** Fast lane on or off for one domain, without a customer request. */
+    public function fastLane(Request $request, User $user, Domain $domain, FastLane $fastLane): JsonResponse
+    {
+        $on = $request->validate(['fast_lane' => ['required', 'boolean']])['fast_lane'];
+
+        if ($on) {
+            $fastLane->grant($domain, $request->user());
+        } else {
+            $fastLane->revoke($domain, 'Switched off by Sendscape support.', $request->user());
+        }
+
+        return response()->json(['data' => $this->domains->present($domain->fresh())]);
+    }
+
+    /** Re-enable a domain DomainHealth disabled on its own rates (Mailgun's support path). */
+    public function enable(Request $request, User $user, Domain $domain): JsonResponse
+    {
+        if (! $domain->isDisabled()) {
+            return response()->json(['error' => 'not_disabled', 'message' => 'This domain is not disabled.'], 422);
+        }
+
+        app(DomainHealth::class)->reenable($domain, $request->user());
+
+        return response()->json(['data' => $this->domains->present($domain->fresh())]);
+    }
+
     public function verify(User $user, Domain $domain): JsonResponse
     {
         $domain = $this->domains->verify($domain, $user);
@@ -96,6 +126,30 @@ class UserDomainController extends Controller
         app(SecurityLog::class)->record('admin.domain_transferred_in', $to, $meta);
 
         return response()->json(['data' => $this->domains->present($domain) + ['owner_email' => $to->email]]);
+    }
+
+    /**
+     * Move the domain to another SES region (its region was paused, or the
+     * customer is better served elsewhere). The customer is emailed the new
+     * DNS records unless the operator says not to.
+     */
+    public function moveRegion(Request $request, User $user, Domain $domain): JsonResponse
+    {
+        $data = $request->validate([
+            'region' => ['required', 'string', 'max:32'],
+            'notify' => ['sometimes', 'boolean'],
+        ]);
+
+        $from = $domain->region;
+        $domain = $this->domains->moveRegion($domain, $data['region']);
+
+        app(SecurityLog::class)->record('admin.domain_region_moved', $user, ['domain' => $domain->domain, 'from' => $from, 'to' => $domain->region]);
+
+        if ($request->boolean('notify', true)) {
+            app(PlatformMailer::class)->send($user, 'domain.region_moved', new DomainRegionMoved($domain, $from), "domain-moved:{$domain->id}:{$domain->region}:".now()->timestamp);
+        }
+
+        return response()->json(['data' => $this->domains->present($domain)]);
     }
 
     public function destroy(User $user, Domain $domain): JsonResponse

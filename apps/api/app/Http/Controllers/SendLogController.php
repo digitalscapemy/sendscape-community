@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\DeliverabilityInsights;
 use App\Http\Controllers\Concerns\PerPage;
 use App\Models\SendLog;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -31,6 +32,19 @@ class SendLogController extends Controller
         return response()->json(['data' => $sendLog->toArray() + [
             'events' => $sendLog->events->map->present()->values()->all(),
         ]]);
+    }
+
+    /**
+     * GET /send-logs/{id}/insights - Deliverability Insights (Resend's
+     * checklist): fixes ("attention") and recommendations ("improvements")
+     * for this message, from the snapshot taken at send time plus the
+     * sending domain's live DNS.
+     */
+    public function insights(Request $request, SendLog $sendLog): JsonResponse
+    {
+        abort_unless($sendLog->user_id === $request->account()->id, 404);
+
+        return response()->json(['data' => DeliverabilityInsights::checks($sendLog, $sendLog->domain)]);
     }
 
     /**

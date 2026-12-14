@@ -55,7 +55,13 @@ abstract class PlatformMail extends Mailable implements ShouldQueue
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: $this->renderTemplate()['subject']);
+        $persona = app(\App\Services\MailBranding::class)->persona($this->templateKey());
+
+        return new Envelope(
+            from: $persona ? new \Illuminate\Mail\Mailables\Address($persona['email'], $persona['name']) : null,
+            replyTo: $persona ? [new \Illuminate\Mail\Mailables\Address($persona['reply_to'])] : [],
+            subject: $this->renderTemplate()['subject'],
+        );
     }
 
     public function content(): Content

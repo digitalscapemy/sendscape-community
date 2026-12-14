@@ -5,7 +5,14 @@
 
 [callout tone="success"]Sending is <strong>active</strong> on your account.[/callout]
 
-<p>Messages that were rejected while the pause was on were not queued. If your app or SMTP client did not retry them, send them again.</p>
+{{#if probation_until}}[stats]
+[row label="Probation until"]{{probation_until}}[/row]
+[row label="Daily limit until then"]{{probation_daily_limit}}[/row]
+[/stats]
+
+<p>While on probation, a complaint rate over 0.08% or a hard-bounce rate over 4% pauses sending again straight away. {{#if chances_left}}After that, {{chances_left}} more pause(s) in the next 30 days would still lift by themselves; the one after suspends the account.{{else}}Another pause before 30 clean days suspends the account.{{/if}}</p>
+
+{{/if}}<p>Messages that were rejected while the pause was on were not queued. If your app or SMTP client did not retry them, send them again.</p>
 
 {{#if stopped_broadcasts}}<p><strong>{{stopped_broadcasts}} broadcast(s)</strong> stopped when the pause began and will not continue on their own. Open Broadcasts to see who was already reached and send again to the rest.</p>
 

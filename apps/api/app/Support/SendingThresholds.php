@@ -29,7 +29,15 @@ class SendingThresholds
             'bounce_rate' => [
                 'limit' => SuppressionService::BOUNCE_RATE_LIMIT,
                 'warn_at' => SuppressionService::BOUNCE_RATE_LIMIT * $f,
-                'pause_limit' => SuppressionService::PAUSE_BOUNCE_RATE_LIMIT,
+                'pause_limit' => (float) config('security.bounce_pause.rate'),
+                // Bounces pause on a COUNT, not on volume (config
+                // security.bounce_pause, SuppressionService::bouncePause):
+                // over pause_limit with pause_min_count hard bounces in the
+                // window, or at severe_limit with severe_min_count.
+                'pause_min_volume' => SuppressionService::WINDOW_MIN_VOLUME,
+                'pause_min_count' => (int) config('security.bounce_pause.min'),
+                'severe_limit' => (float) config('security.bounce_pause.severe_rate'),
+                'severe_min_count' => (int) config('security.bounce_pause.severe_min'),
             ],
             'complaint_rate' => [
                 'limit' => SuppressionService::COMPLAINT_RATE_LIMIT,
@@ -39,6 +47,7 @@ class SendingThresholds
                 'severe_limit' => SuppressionService::SEVERE_COMPLAINT_RATE,
                 'severe_min_count' => SuppressionService::SEVERE_MIN_COMPLAINTS,
             ],
+            // The complaint pause floor; bounce_rate carries its own.
             'pause_min_volume' => SuppressionService::PAUSE_MIN_VOLUME,
             'window_hours' => SuppressionService::WINDOW_HOURS,
             'window_min_volume' => SuppressionService::WINDOW_MIN_VOLUME,

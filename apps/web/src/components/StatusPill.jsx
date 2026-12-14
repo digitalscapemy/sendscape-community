@@ -14,6 +14,8 @@ export const STYLES = {
   // queued = accepted by us, waiting a moment for room at the mail
   // provider; sent automatically, never needs a retry.
   queued: { label: 'Queued', cls: 'bg-accent-soft text-accent' },
+  // sending = a queued send handed to the mail provider this second.
+  sending: { label: 'Sending', cls: 'bg-accent-soft text-accent' },
   accepted: { label: 'Accepted', cls: 'bg-accent-soft text-accent' },
   // delayed = SES is retrying after a temporary refusal (mailbox full,
   // greylisting); still in transit, settles to delivered or bounced.
@@ -68,6 +70,20 @@ export const STYLES = {
   appeal_rejected: { label: 'Not approved', cls: 'bg-danger-soft text-danger' },
   withdrawn: { label: 'Withdrawn', cls: 'bg-surface-2 text-muted' },
   lifted: { label: 'Lifted', cls: 'bg-surface-2 text-muted' },
+  // brand verification - on a domain (brand_*) and an application (ba_*).
+  // Own keys: 'pending' / 'approved' / 'rejected' already mean other things.
+  brand_required: { label: 'Brand verification required', cls: 'bg-warning-soft text-warning' },
+  brand_pending: { label: 'Brand review pending', cls: 'bg-accent-soft text-accent' },
+  brand_needs_info: { label: 'Brand: needs your reply', cls: 'bg-accent-soft text-accent' },
+  brand_authorized: { label: 'Brand authorized', cls: 'bg-success-soft text-success' },
+  brand_rejected: { label: 'Brand not approved', cls: 'bg-danger-soft text-danger' },
+  ba_pending: { label: 'Under review', cls: 'bg-warning-soft text-warning' },
+  ba_needs_info: { label: 'Needs your reply', cls: 'bg-accent-soft text-accent' },
+  ba_approved: { label: 'Approved', cls: 'bg-success-soft text-success' },
+  ba_rejected: { label: 'Not approved', cls: 'bg-danger-soft text-danger' },
+  ba_revoked: { label: 'Revoked', cls: 'bg-danger-soft text-danger' },
+  ba_expired: { label: 'Expired', cls: 'bg-surface-2 text-muted' },
+  ba_withdrawn: { label: 'Withdrawn', cls: 'bg-surface-2 text-muted' },
   // superadmin > Policies
   announced: { label: 'Sent', cls: 'bg-success-soft text-success' },
   not_announced: { label: 'Not sent', cls: 'bg-surface-2 text-muted' },

@@ -82,6 +82,30 @@ class RegistrationAbuseTest extends TestCase
         $this->assertDatabaseCount('users', 0);
     }
 
+    /**
+     * Account enumeration: without solving the challenge, a caller must learn
+     * nothing about the address - not "already taken", not any other email
+     * verdict. Only the anti-spam error comes back.
+     */
+    public function test_a_failed_challenge_reveals_nothing_about_an_existing_email(): void
+    {
+        User::factory()->create(['email' => 'taken@example.com']);
+        $this->enableTurnstile();
+        Http::fake([
+            'challenges.cloudflare.com/*' => Http::response(['success' => false]),
+        ]);
+
+        foreach ([[], ['turnstile_token' => 'nope']] as $token) {
+            $errors = $this->postJson('/api/auth/register', $this->payload(['email' => 'taken@example.com'] + $token))
+                ->assertStatus(422)
+                ->json('errors');
+
+            $this->assertSame(['turnstile_token'], array_keys($errors));
+        }
+
+        $this->assertDatabaseCount('users', 1);
+    }
+
     public function test_a_token_cloudflare_accepts_goes_through(): void
     {
         $this->enableTurnstile();
@@ -94,6 +118,9 @@ class RegistrationAbuseTest extends TestCase
 
         Http::assertSent(fn ($request) => $request['secret'] === 'secret-key'
             && $request['response'] === 'good');
+        // Verified exactly once: Turnstile tokens are single-use, so a second
+        // siteverify of the same token would fail a legitimate signup.
+        Http::assertSentCount(1);
     }
 
     /**

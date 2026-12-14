@@ -21,6 +21,28 @@ X-RateLimit-Remaining: 0
   "message": "Too many requests - slow down and retry after 12s."
 }`
 
+const HEADERS_EXAMPLE = `HTTP/1.1 202 Accepted
+ratelimit-limit: 600
+ratelimit-remaining: 598
+ratelimit-reset: 60
+X-Sendscape-Daily-Quota: 42
+X-Sendscape-Monthly-Quota: 1287`
+
+const USAGE_EXAMPLE = `curl https://api.sendscape.ai/v1/usage \\
+  -H "Authorization: Bearer ss_..."
+
+{
+  "emails": {
+    "daily":   { "used": 42,   "limit": 5000,  "resets_at": "2026-12-06T00:00:00+08:00" },
+    "monthly": { "used": 1287, "limit": 50000, "extra": 0, "resets_at": "2026-12-15T00:00:00+08:00" }
+  },
+  "pay_as_you_go": { "enabled": false, "cap_percent": 400 },
+  "custom_limit": { "limit": null, "used": 1287, "disabled": false, "reenabled_for_period": false, "resets_on": "2026-12-15" },
+  "contacts": { "used": 812, "limit": 5000 },
+  "domains": { "used": 2, "limit": 10 },
+  "rate_limit": { "limit": 600, "duration": "60s" }
+}`
+
 const QUOTA_EXAMPLE = `HTTP/1.1 429 Too Many Requests
 
 {
@@ -44,6 +66,21 @@ export default function ApiRateLimits() {
         adds <Code>Retry-After</Code> - the seconds to wait before the bucket has room again.
       </P>
       <Snippet code={RATE_LIMITED_EXAMPLE} label="429" />
+      <P>
+        <Code>POST /v1/emails</Code> and <Code>POST /v1/emails/batch</Code> also answer with the standard{' '}
+        <Code>ratelimit-limit</Code>, <Code>ratelimit-remaining</Code> and <Code>ratelimit-reset</Code> headers
+        (IETF draft), and with how much of your quota is already used: <Code>X-Sendscape-Daily-Quota</Code> and{' '}
+        <Code>X-Sendscape-Monthly-Quota</Code> count recipients sent today and this period.
+      </P>
+      <Snippet code={HEADERS_EXAMPLE} label="headers" />
+
+      <H2 id="usage">Usage API</H2>
+      <P>
+        <Code>GET /v1/usage</Code> returns every quota and limit in one call - daily and monthly emails with their
+        reset times, pay-as-you-go, your custom sending limit, contacts,
+        domains and the send rate limit. It needs a full-access key and shares the read bucket.
+      </P>
+      <Snippet code={USAGE_EXAMPLE} label="GET /v1/usage" />
 
       <H2 id="rate-limits-vs-quotas">Rate limits vs quotas</H2>
       <P>

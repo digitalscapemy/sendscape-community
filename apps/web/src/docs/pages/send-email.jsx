@@ -35,6 +35,11 @@ export default function SendEmail({ fromDomain }) {
         <DocLink to="api-keys">API key</DocLink> is bound to one domain, sending from any other returns{' '}
         <Code>403 key_domain_mismatch</Code>.
       </P>
+      <P>
+        <Code>from</Code> takes exactly one address. A list such as <Code>{'a@example.com,b@example.com'}</Code> is
+        refused with a 422 field error on <Code>from</Code> (<Code>invalid_from</Code>). If the display name contains a
+        comma or other punctuation, put it in double quotes: <Code>{`"Acme, Inc" <hello@${fromDomain}>`}</Code>.
+      </P>
       <Callout type="tip">
         No domain yet? Send from <Code>{`${SANDBOX_FROM}`}</Code> to a <DocLink to="testing">sandbox address</DocLink>{' '}
         to try the API before you touch DNS.

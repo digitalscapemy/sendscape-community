@@ -33,7 +33,9 @@ class BroadcastRecipient extends Model
      */
     public function mergedStatus(): string
     {
-        return $this->sendLog?->status ?? $this->status;
+        // `sending` is the fan-out's claim for the length of one SES call
+        // (SendBroadcastChunk); to the customer it is still waiting.
+        return $this->sendLog?->status ?? ($this->status === 'sending' ? 'pending' : $this->status);
     }
 
     public function present(): array

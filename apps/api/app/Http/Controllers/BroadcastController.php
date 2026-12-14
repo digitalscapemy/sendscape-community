@@ -7,11 +7,14 @@ use App\Contracts\SendGuard;
 use App\Exceptions\SendRejected;
 use App\Http\Controllers\Concerns\PerPage;
 use App\Jobs\PrepareBroadcast;
+use App\Jobs\SendBroadcastChunk;
 use App\Models\Broadcast;
 use App\Models\Contact;
 use App\Models\QuotaCounter;
 use App\Models\User;
+use App\Services\SecurityLog;
 use App\Services\SendCore;
+use App\Services\StagedSending;
 use App\Support\BroadcastHtml;
 use App\Support\BroadcastPreflight;
 use App\Support\MergeTags;
@@ -19,6 +22,7 @@ use App\Support\Timezones;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class BroadcastController extends Controller
@@ -63,13 +67,27 @@ class BroadcastController extends Controller
 
         $data = $this->validated($request);
 
-        $broadcast->update($data['attributes']);
-        // A PATCH that doesn't mention group_ids must not wipe the selection.
-        if ($request->has('group_ids')) {
-            $broadcast->groups()->sync($data['group_ids']);
-        }
+        // Write only while the row is STILL a draft, under its lock: a PATCH
+        // racing POST /send must never change content after the send-click
+        // preflight scanned it (send() claims the row under the same lock).
+        $updated = DB::transaction(function () use ($broadcast, $data, $request) {
+            $row = Broadcast::whereKey($broadcast->id)->where('status', 'draft')->lockForUpdate()->first();
+            if (! $row) {
+                return null;
+            }
 
-        return response()->json(['data' => $broadcast->load('groups')->present()]);
+            $row->update($data['attributes']);
+            // A PATCH that doesn't mention group_ids must not wipe the selection.
+            if ($request->has('group_ids')) {
+                $row->groups()->sync($data['group_ids']);
+            }
+
+            return $row;
+        });
+
+        abort_unless($updated, 409, 'Only drafts can be edited.');
+
+        return response()->json(['data' => $updated->load('groups')->present()]);
     }
 
     public function destroy(Request $request, Broadcast $broadcast): JsonResponse
@@ -126,18 +144,52 @@ class BroadcastController extends Controller
             }
         }
 
+        // What the preflight is about to check: the row as loaded plus its
+        // groups. The claim below only goes through if the stored row still
+        // matches it, so the content that goes out is the content scanned.
+        $groupIds = $this->groupIdsOf($broadcast->id);
+
         $pre = BroadcastPreflight::run($user, $broadcast, $core);
         if (! $pre->ok) {
             return response()->json(['message' => $pre->message], $pre->status);
         }
 
-        if ($at) {
-            $broadcast->forceFill(['status' => 'scheduled', 'scheduled_at' => $at, 'domain_id' => $pre->domain->id, 'error' => null])->save();
+        $claim = $at
+            ? ['status' => 'scheduled', 'scheduled_at' => $at, 'domain_id' => $pre->domain->id, 'error' => null]
+            : ['status' => 'sending', 'domain_id' => $pre->domain->id, 'error' => null, 'started_at' => now()];
 
-            return response()->json(['data' => $broadcast->fresh()->load('groups')->present()]);
+        $outcome = DB::transaction(function () use ($broadcast, $groupIds, $claim) {
+            $row = Broadcast::whereKey($broadcast->id)->where('status', 'draft')->lockForUpdate()->first();
+            if (! $row) {
+                return 'gone';
+            }
+
+            foreach (self::SNAPSHOT_COLUMNS as $column) {
+                if (self::norm($row->getRawOriginal($column)) !== self::norm($broadcast->getRawOriginal($column))) {
+                    return 'changed';
+                }
+            }
+            if ($this->groupIdsOf($row->id) !== $groupIds) {
+                return 'changed';
+            }
+
+            // Conditional on draft as well, so even without row locks
+            // (SQLite) exactly one transition can win.
+            $won = Broadcast::whereKey($row->id)->where('status', 'draft')->update($claim + ['updated_at' => now()]);
+
+            return $won === 1 ? 'claimed' : 'gone';
+        });
+
+        if ($outcome === 'gone') {
+            return response()->json(['message' => 'This broadcast is no longer a draft.'], 409);
+        }
+        if ($outcome === 'changed') {
+            return response()->json(['message' => 'This broadcast was edited while it was being checked. Review it and send again.'], 409);
         }
 
-        $broadcast->forceFill(['status' => 'sending', 'domain_id' => $pre->domain->id, 'error' => null, 'started_at' => now()])->save();
+        if ($at) {
+            return response()->json(['data' => $broadcast->fresh()->load('groups')->present()]);
+        }
 
         PrepareBroadcast::dispatch($broadcast->id);
 
@@ -150,7 +202,62 @@ class BroadcastController extends Controller
         abort_unless($broadcast->user_id === $request->account()->id, 404);
         abort_unless($broadcast->isScheduled(), 409, 'Only scheduled broadcasts can be cancelled.');
 
-        $broadcast->forceFill(['status' => 'draft', 'scheduled_at' => null, 'domain_id' => null])->save();
+        // Conditional: if the dispatcher started it meanwhile (it holds the
+        // row lock while it does), a cancel must not flip a SENDING
+        // broadcast back to an editable draft.
+        $cancelled = Broadcast::whereKey($broadcast->id)->where('status', 'scheduled')
+            ->update(['status' => 'draft', 'scheduled_at' => null, 'domain_id' => null, 'updated_at' => now()]);
+        abort_unless($cancelled === 1, 409, 'Only scheduled broadcasts can be cancelled.');
+
+        return response()->json(['data' => $broadcast->fresh()->load('groups')->present()]);
+    }
+
+    /**
+     * POST /broadcasts/{id}/resume - a broadcast staged sending paused goes
+     * on with the recipients still pending, in waves again from 50.
+     */
+    public function resume(Request $request, Broadcast $broadcast): JsonResponse
+    {
+        abort_unless($broadcast->user_id === $request->account()->id, 404);
+        abort_unless($broadcast->status === 'paused', 409, 'Only a paused broadcast can be resumed.');
+
+        if ($request->account()->is_paused) {
+            return response()->json(['error' => 'account_paused', 'message' => 'This account is paused and cannot send mail.'], 403);
+        }
+
+        if (! StagedSending::canResume($broadcast)) {
+            return response()->json(['error' => 'resume_limit_reached', 'message' => 'This broadcast was already resumed and paused again. Contact support to send the rest.'], 409);
+        }
+
+        // Atomic: a second click (or tab) loses and starts nothing.
+        if (! app(StagedSending::class)->resume($broadcast)) {
+            return response()->json(['error' => 'not_paused', 'message' => 'This broadcast is no longer paused.'], 409);
+        }
+        SendBroadcastChunk::restart($broadcast->id);
+        app(SecurityLog::class)->record('broadcast.resumed', $request->account(), ['broadcast_id' => $broadcast->id], $request->user());
+
+        return response()->json(['data' => $broadcast->fresh()->load('groups')->present()]);
+    }
+
+    /**
+     * POST /broadcasts/{id}/stop - give up on the rest of a paused
+     * broadcast: the pending recipients are skipped and it is closed.
+     */
+    public function stop(Request $request, Broadcast $broadcast): JsonResponse
+    {
+        abort_unless($broadcast->user_id === $request->account()->id, 404);
+        abort_unless($broadcast->status === 'paused', 409, 'Only a paused broadcast can be stopped.');
+
+        $broadcast->recipients()->where('status', 'pending')->update(['status' => 'skipped', 'error' => 'stopped']);
+        $sent = $broadcast->recipients()->where('status', 'sent')->count();
+        $broadcast->forceFill([
+            'status' => $sent > 0 ? 'sent' : 'failed',
+            'sent_count' => $sent,
+            'failed_count' => $broadcast->recipients()->where('status', 'failed')->count(),
+            'skipped_count' => $broadcast->recipients()->where('status', 'skipped')->count(),
+            'error' => 'Stopped after it was paused. The remaining recipients were not sent to.',
+            'sent_at' => now(),
+        ])->save();
 
         return response()->json(['data' => $broadcast->fresh()->load('groups')->present()]);
     }
@@ -280,7 +387,10 @@ class BroadcastController extends Controller
             ->when($request->filled('status'), function ($q) use ($request) {
                 $status = $request->string('status');
                 // Merged-status filter: delivery statuses live on the send log.
-                if (in_array((string) $status, ['pending', 'failed', 'skipped'], true)) {
+                if ((string) $status === 'pending') {
+                    // Includes the `sending` claim, shown as pending.
+                    $q->whereIn('status', ['pending', 'sending']);
+                } elseif (in_array((string) $status, ['failed', 'skipped'], true)) {
                     $q->where('status', $status);
                 } else {
                     $q->whereHas('sendLog', fn ($s) => $s->where('status', $status));
@@ -311,6 +421,23 @@ class BroadcastController extends Controller
         $segment = isset($data['segment_id']) ? $user->contactSegments()->find($data['segment_id']) : null;
 
         return response()->json(['data' => ['count' => Broadcast::audienceFor($user, $data['audience_type'], $groupIds, $segment)->count()]]);
+    }
+
+    /** Columns BroadcastPreflight checks and the fan-out sends: frozen between the two. */
+    private const SNAPSHOT_COLUMNS = [
+        'from_address', 'from_name', 'reply_to', 'subject', 'html', 'editor_mode', 'audience_type', 'segment_id',
+    ];
+
+    private static function norm(mixed $value): ?string
+    {
+        return $value === null ? null : (string) $value;
+    }
+
+    /** @return list<int> */
+    protected function groupIdsOf(int $broadcastId): array
+    {
+        return DB::table('broadcast_contact_group')->where('broadcast_id', $broadcastId)
+            ->orderBy('contact_group_id')->pluck('contact_group_id')->map(fn ($id) => (int) $id)->all();
     }
 
     /** The contact whose values a preview/test renders with; a foreign id is a 404 like everything else. */

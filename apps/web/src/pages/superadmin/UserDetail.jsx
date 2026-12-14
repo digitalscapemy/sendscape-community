@@ -350,7 +350,7 @@ function AccountFactsCard({ user, data }) {
     ...edition.userFacts(user, data, 'plans'),
     ['Contacts', (user.contacts_count ?? 0).toLocaleString()],
     ...edition.userFacts(user, data, 'flags'),
-    ['Fast lane', user.fast_lane ? 'On' : 'Off'],
+    ['Fast lane domains', (user.fast_lane_domains ?? 0).toLocaleString()],
     ...edition.userFacts(user, data, 'extra'),
   ]
 
@@ -893,31 +893,6 @@ function KillSwitchCard({ user, onChanged }) {
         />
       </div>
 
-      {/* Fast lane: API/SMTP sends are accepted at once and delivered by the
-          fastlane queue workers, paced to the region's SES rate (as bulk, so
-          the transactional reserve still protects other customers). */}
-      <div className="mt-5 flex items-start justify-between gap-4 border-t border-border pt-4">
-        <div>
-          <div className="text-sm font-medium text-text">Fast lane</div>
-          <p className="text-xs text-muted">
-            Sends are accepted instantly and delivered by the fast-lane workers at up to the region&apos;s bulk rate. Only
-            turn on while the fastlane worker service is running, or this account&apos;s mail waits as queued.
-          </p>
-        </div>
-        <Toggle
-          checked={!!user.fast_lane}
-          disabled={busy}
-          onChange={async (v) => {
-            setBusy(true)
-            try {
-              await api.patch(`/superadmin/users/${user.id}/fast-lane`, { fast_lane: v })
-              onChanged()
-            } finally {
-              setBusy(false)
-            }
-          }}
-        />
-      </div>
     </Card>
   )
 }

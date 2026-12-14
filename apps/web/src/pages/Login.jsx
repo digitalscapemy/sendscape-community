@@ -8,6 +8,7 @@ import { edition } from '../edition'
 import { Button, Checkbox, Field, Input, PasswordInput } from '../components/ui'
 import Logo from '../components/Logo'
 import { SUPPORT_EMAIL } from '../lib/snippets'
+import { safeNext } from '../lib/safeRedirect'
 
 /**
  * The public auth capabilities, fetched once per mount.
@@ -40,17 +41,46 @@ export function useAuthConfig() {
   return config
 }
 
+const SOCIAL_NONCE_KEY = 'socialNonce'
+
+function randomNonce() {
+  const bytes = new Uint8Array(32)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * The nonce this tab started a social sign-in with, read once. AuthCallback
+ * sends it with the one-time code; a code from someone else's flow (login
+ * CSRF) does not match it and is refused.
+ */
+export function takeSocialNonce() {
+  try {
+    const nonce = sessionStorage.getItem(SOCIAL_NONCE_KEY)
+    sessionStorage.removeItem(SOCIAL_NONCE_KEY)
+    return nonce
+  } catch {
+    return null
+  }
+}
+
 /**
  * Start a social sign-in. The backend answers with the provider's consent URL;
  * anything to carry through the round trip (referral, promo) goes in `params`
- * and comes back encrypted in the OAuth state.
+ * and comes back encrypted in the OAuth state, together with the hash of a
+ * nonce kept in this tab's sessionStorage.
  */
 export async function startSocialSignIn(provider, params) {
+  const nonce = randomNonce()
+  // Throws when storage is blocked - better a visible failure here than a
+  // round trip to the provider that can never be completed.
+  sessionStorage.setItem(SOCIAL_NONCE_KEY, nonce)
+
   // Where the visitor came from rides in the OAuth state, so a brand-new
   // Google/GitHub account is attributed like a form signup.
   const extra = edition.socialParams(params?.intent)
-  const query = Object.keys(extra).length ? { ...(params || {}), ...extra } : params
-  const { data } = await api.get(`/auth/${provider}/redirect`, query ? { params: query } : undefined)
+  const query = { ...(params || {}), ...extra, nonce }
+  const { data } = await api.get(`/auth/${provider}/redirect`, { params: query })
   window.location.href = data.url
 }
 
@@ -65,6 +95,11 @@ const SOCIAL_ERRORS = {
   'email-missing':
     'Your GitHub account has no verified email address. Verify one on GitHub, or sign up with email instead.',
   'email-in-use': 'An account already uses that email. Sign in with your password instead.',
+  // Google reported the address as unverified - nothing safe to match on.
+  'email-unverified':
+    'Your Google account email is not verified. Verify it with Google, or sign in with your email and password.',
+  // The OAuth state was missing, forged or older than 15 minutes.
+  'session-expired': 'That sign-in took too long or was started elsewhere. Please try again.',
   'signups-closed': 'Signups are closed on this instance. Ask an administrator for an invitation.',
   'email-not-accepted': 'That email provider is not accepted. Please use a permanent address.',
   'account-paused': `This account is paused. Contact ${SUPPORT_EMAIL}.`,
@@ -73,13 +108,9 @@ const SOCIAL_ERRORS = {
   'account-banned': `This email address cannot be used to create an account. Contact ${SUPPORT_EMAIL}.`,
 }
 
-// Where to land after signing in. Only same-site absolute paths are honoured,
-// so ?next= cannot be turned into an open redirect.
-//
+// Where to land after signing in: safeNext() (lib/safeRedirect) honours only
+// same-origin paths, so ?next= cannot be turned into an open redirect.
 // With no ?next=, null means "send them to their own dashboard".
-function safeNext(value) {
-  return value && value.startsWith('/') && !value.startsWith('//') ? value : null
-}
 
 export default function Login() {
   const { user, login, adoptSession } = useAuth()
@@ -122,7 +153,9 @@ export default function Login() {
   function social(provider) {
     // Sign-in only: no intent=signup, so an email with no account is bounced
     // to /register rather than created here.
-    return startSocialSignIn(provider)
+    return startSocialSignIn(provider).catch((err) =>
+      setError(err?.response?.data?.message || 'Could not start sign-in. Reload the page and try again.')
+    )
   }
 
   // The password was right, but the account is protected. Swap the whole form

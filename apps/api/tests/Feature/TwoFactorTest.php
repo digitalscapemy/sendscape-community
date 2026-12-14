@@ -6,6 +6,8 @@ use App\Http\Controllers\AuthController;
 use App\Mail\SecurityAlert;
 use App\Models\User;
 use App\Services\TwoFactor;
+use App\Services\TwoFactorCodes;
+use App\Support\DashboardToken;
 use App\Support\TwoFactorChallenge;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -344,6 +346,7 @@ class TwoFactorTest extends TestCase
         Sanctum::actingAs($user);
         $fresh = $this->postJson('/api/settings/two-factor/recovery-codes/regenerate', [
             'current_password' => 'password123',
+            'code' => $codes[1],
         ])->assertOk()->json('recovery_codes');
 
         $this->assertCount(8, $fresh);
@@ -352,16 +355,27 @@ class TwoFactorTest extends TestCase
 
     // ------------------------------------------------------------- disable
 
-    public function test_disabling_requires_the_password_and_clears_everything(): void
+    public function test_disabling_requires_the_password_and_a_code_and_clears_everything(): void
     {
-        [$user] = $this->enrol(User::factory()->create(['password' => 'password123']));
+        [$user, $secret] = $this->enrol(User::factory()->create(['password' => 'password123']));
 
         Sanctum::actingAs($user);
-        $this->deleteJson('/api/settings/two-factor', ['current_password' => 'wrong'])
-            ->assertStatus(422);
+        $this->deleteJson('/api/settings/two-factor', [
+            'current_password' => 'wrong', 'code' => $this->currentCode($secret, 1),
+        ])->assertStatus(422);
 
+        // The password alone is no longer enough to strip the second factor.
         $this->deleteJson('/api/settings/two-factor', ['current_password' => 'password123'])
-            ->assertOk();
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('code');
+        $this->deleteJson('/api/settings/two-factor', ['current_password' => 'password123', 'code' => '000000'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('code');
+        $this->assertTrue($user->fresh()->hasTwoFactor());
+
+        $this->deleteJson('/api/settings/two-factor', [
+            'current_password' => 'password123', 'code' => $this->currentCode($secret, 1),
+        ])->assertOk();
 
         $user->refresh();
         $this->assertNull($user->two_factor_secret);
@@ -374,10 +388,10 @@ class TwoFactorTest extends TestCase
      * Turning protection ON with only a session is safe. Turning it OFF never
      * is - a Google-only account must prove it holds the authenticator.
      */
-    public function test_a_password_less_account_enrols_with_the_session_but_disables_with_a_code(): void
+    public function test_a_password_less_account_enrols_with_a_fresh_sign_in_but_disables_with_a_code(): void
     {
         $user = User::factory()->create(['password' => null, 'google_id' => 'g-1']);
-        Sanctum::actingAs($user);
+        $this->withToken($user->createToken('dashboard')->plainTextToken);
 
         $secret = $this->postJson('/api/settings/two-factor')->assertOk()->json('data.secret');
         $this->postJson('/api/settings/two-factor/confirm', ['code' => $this->currentCode($secret)])
@@ -391,6 +405,74 @@ class TwoFactorTest extends TestCase
         ])->assertOk();
 
         $this->assertFalse($user->fresh()->hasTwoFactor());
+    }
+
+    /**
+     * A password-less account has nothing to re-enter, so enrolment needs a
+     * FRESH provider sign-in - otherwise a long-lived or stolen session could
+     * bind its own authenticator and lock the owner out.
+     */
+    public function test_a_password_less_account_cannot_enrol_from_a_stale_session(): void
+    {
+        $user = User::factory()->create(['password' => null, 'google_id' => 'g-1']);
+        $token = $user->createToken('dashboard')->plainTextToken;
+
+        $this->travel(DashboardToken::RECENT_SIGNIN_MINUTES + 1)->minutes();
+
+        $this->as($token)->postJson('/api/settings/two-factor')->assertForbidden();
+        $this->assertNull($user->fresh()->two_factor_secret);
+
+        // A session with no stored token (no creation time) fails closed too.
+        Sanctum::actingAs($user->fresh());
+        $this->postJson('/api/settings/two-factor')->assertForbidden();
+    }
+
+    public function test_viewing_recovery_codes_needs_the_password_and_a_code_and_is_logged(): void
+    {
+        [$user, $secret, $codes] = $this->enrol(User::factory()->create(['password' => 'password123']));
+
+        Sanctum::actingAs($user);
+        $this->postJson('/api/settings/two-factor/recovery-codes', ['current_password' => 'password123'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('code');
+
+        // A wrong password must not burn the recovery code it came with.
+        $this->postJson('/api/settings/two-factor/recovery-codes', [
+            'current_password' => 'wrong', 'code' => $codes[0],
+        ])->assertStatus(422);
+        $this->assertCount(8, $user->fresh()->two_factor_recovery_codes);
+
+        $shown = $this->postJson('/api/settings/two-factor/recovery-codes', [
+            'current_password' => 'password123', 'code' => $this->currentCode($secret, 1),
+        ])->assertOk()->json('recovery_codes');
+
+        $this->assertSame($codes, $shown);
+        $this->assertDatabaseHas('security_events', [
+            'user_id' => $user->id,
+            'event' => 'two_factor.codes_viewed',
+        ]);
+        // The owner is mailed: codes on screen are as good as a second factor.
+        Mail::assertQueued(
+            SecurityAlert::class,
+            fn ($m) => $m->event === 'security.two_factor_codes_viewed' && $m->hasTo($user->email),
+        );
+    }
+
+    /** The settings TOTP spend goes through the atomic consumeTotp: no replay. */
+    public function test_a_settings_totp_cannot_be_replayed(): void
+    {
+        [$user, $secret] = $this->enrol(User::factory()->create(['password' => 'password123']));
+        $code = $this->currentCode($secret, 1);
+
+        Sanctum::actingAs($user);
+        $this->postJson('/api/settings/two-factor/recovery-codes', [
+            'current_password' => 'password123', 'code' => $code,
+        ])->assertOk();
+
+        Sanctum::actingAs($user->fresh());
+        $this->postJson('/api/settings/two-factor/recovery-codes', [
+            'current_password' => 'password123', 'code' => $code,
+        ])->assertStatus(422)->assertJsonValidationErrors('code');
     }
 
     public function test_the_cli_escape_hatch_disables_it(): void
@@ -434,5 +516,46 @@ class TwoFactorTest extends TestCase
         Sanctum::actingAs($enrolled);
 
         $this->getJson('/api/superadmin/stats')->assertOk();
+    }
+
+    // ------------------------------------------- racing requests (atomic spend)
+
+    public function test_two_racing_requests_cannot_both_spend_one_totp(): void
+    {
+        [$user, $secret] = $this->enrol(User::factory()->create(['password' => 'password123']));
+        $this->travel(TwoFactor::PERIOD)->seconds();
+        $code = $this->currentCode($secret);
+
+        // Each request loaded its own copy of the user before either saved.
+        $first = $user->fresh();
+        $second = $user->fresh();
+        $codes = app(TwoFactorCodes::class);
+
+        $this->assertTrue($codes->consumeTotp($first, $code, app(TwoFactor::class)));
+        $this->assertFalse($codes->consumeTotp($second, $code, app(TwoFactor::class)));
+    }
+
+    public function test_two_racing_requests_cannot_both_spend_one_recovery_code(): void
+    {
+        [$user, , $recovery] = $this->enrol(User::factory()->create(['password' => 'password123']));
+
+        $first = $user->fresh();
+        $second = $user->fresh();
+        $codes = app(TwoFactorCodes::class);
+
+        $this->assertTrue($codes->consumeRecoveryCode($first, $recovery[0]));
+        $this->assertFalse($codes->consumeRecoveryCode($second, $recovery[0]));
+        $this->assertCount(7, $user->fresh()->two_factor_recovery_codes);
+        $this->assertSame(7, $codes->remaining($first));
+    }
+
+    public function test_a_login_challenge_is_claimed_exactly_once(): void
+    {
+        $user = User::factory()->create();
+        $id = TwoFactorChallenge::issue($user);
+
+        $this->assertSame($user->id, TwoFactorChallenge::pull($id)['user_id']);
+        $this->assertNull(TwoFactorChallenge::pull($id));
+        $this->assertNull(TwoFactorChallenge::peek($id));
     }
 }

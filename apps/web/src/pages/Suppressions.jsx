@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Download, Plus, ShieldBan, Trash2, Upload } from 'lucide-react'
 import api from '../lib/api'
 import { useAuth } from '../auth/AuthContext'
@@ -9,10 +10,144 @@ import LoadError from '../components/LoadError'
 import usePerPage from '../lib/usePerPage'
 import Pager from '../components/Pager'
 import TableCard, { ViewportPage } from '../components/TableCard'
+import { formatDate } from '../lib/dates'
 
 const REASON_LABEL = { bounce: 'Bounced', complaint: 'Complaint', manual: 'Manual' }
 
+// Shared by both tabs: the browser downloads a file behind the bearer token,
+// so a plain <a href> is not enough.
+async function downloadCsv(path, filename, setBusy) {
+  setBusy(true)
+  try {
+    const { data } = await api.get(path, { responseType: 'blob' })
+    const url = URL.createObjectURL(data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  } finally {
+    setBusy(false)
+  }
+}
+
+/**
+ * Two tabs on one page (2026-12-05): the suppression list itself, and the
+ * hard-bounced addresses from the last 30 days - the list the pause and review
+ * emails send customers to clean before appealing. URL-backed (?tab=bounced).
+ */
 export default function Suppressions() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'bounced' ? 'bounced' : 'suppressed'
+  const setTab = (t) => setParams(t === 'bounced' ? { tab: 'bounced' } : {}, { replace: true })
+
+  return (
+    <div>
+      <div className="mb-4 inline-flex rounded-lg border border-border bg-surface p-1 text-sm">
+        {[
+          ['suppressed', 'Suppressed'],
+          ['bounced', 'Bounced (30 days)'],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setTab(key)}
+            className={`rounded-md px-3 py-1.5 font-medium transition ${
+              tab === key ? 'bg-accent-soft text-accent' : 'text-muted hover:text-text'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'bounced' ? <BouncedAddresses /> : <SuppressedAddresses />}
+    </div>
+  )
+}
+
+function BouncedAddresses() {
+  const [page, setPage] = useState(null)
+  const [loadError, setLoadError] = useState(null)
+  const [exporting, setExporting] = useState(false)
+  const gate = useSkeletonGate(!!page)
+
+  function load() {
+    setLoadError(null)
+    api.get('/bounces').then((r) => setPage(r.data)).catch(setLoadError)
+  }
+  useEffect(load, [])
+
+  if (loadError && !page) return <LoadError error={loadError} onRetry={load} />
+
+  if (!gate.ready) {
+    return !gate.showSkeleton ? null : (
+      <SkeletonGroup>
+        <SkeletonPageHeader action />
+        <SkeletonList rows={4} />
+      </SkeletonGroup>
+    )
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="Bounced addresses"
+        description={`Addresses that hard-bounced in the last ${page.window_days} days. They count against your bounce rate. Remove them from your list before you send again or appeal a pause.`}
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={exporting || page.total === 0}
+            onClick={() => downloadCsv('/bounces/export.csv', `bounced-addresses-${new Date().toISOString().slice(0, 10)}.csv`, setExporting)}
+          >
+            <Download className="h-4 w-4" /> {exporting ? 'Exporting…' : 'Export CSV'}
+          </Button>
+        }
+      />
+
+      {page.total === 0 ? (
+        <EmptyState
+          icon={ShieldBan}
+          title="No hard bounces"
+          description={`Nothing hard-bounced in the last ${page.window_days} days. Soft bounces (a full inbox) are not listed.`}
+        />
+      ) : (
+        <>
+          <p className="mb-3 text-sm text-muted">
+            {page.total} address{page.total === 1 ? '' : 'es'}
+            {page.total > page.data.length && ` · showing the latest ${page.data.length} - download the CSV for all`}
+          </p>
+          <TableCard>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs uppercase text-muted">
+                  <tr>
+                    <th className="px-5 py-3 font-medium">Address</th>
+                    <th className="px-5 py-3 font-medium">Type</th>
+                    <th className="px-5 py-3 font-medium">Bounces</th>
+                    <th className="px-5 py-3 font-medium">Last bounce</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {page.data.map((b) => (
+                    <tr key={b.address}>
+                      <td className="px-5 py-3 font-mono text-text">{b.address}</td>
+                      <td className="px-5 py-3 text-muted">{b.bounce_sub_type || b.bounce_type || 'Hard bounce'}</td>
+                      <td className="px-5 py-3 text-text">{b.bounces}</td>
+                      <td className="px-5 py-3 text-muted">{b.last_bounced_at ? formatDate(b.last_bounced_at) : '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </TableCard>
+        </>
+      )}
+    </div>
+  )
+}
+
+function SuppressedAddresses() {
   const [page, setPage] = useState(null)
   const [pageNum, setPageNum] = useState(1)
   const [perPage, setPerPage] = usePerPage('suppressions', 50)
@@ -92,19 +227,8 @@ export default function Suppressions() {
     }
   }
 
-  async function exportCsv() {
-    setExporting(true)
-    try {
-      const { data } = await api.get('/suppressions/export.csv', { responseType: 'blob' })
-      const url = URL.createObjectURL(data)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `suppressions-${new Date().toISOString().slice(0, 10)}.csv`
-      a.click()
-      URL.revokeObjectURL(url)
-    } finally {
-      setExporting(false)
-    }
+  function exportCsv() {
+    return downloadCsv('/suppressions/export.csv', `suppressions-${new Date().toISOString().slice(0, 10)}.csv`, setExporting)
   }
 
   if (loadError && !page) return <LoadError error={loadError} onRetry={load} />

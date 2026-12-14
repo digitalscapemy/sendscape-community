@@ -94,7 +94,8 @@ export default function Automations() {
       <Snippet code={SEND_EVENT} label="POST /v1/events/send" />
       <Snippet code={SEND_EVENT_RESPONSE} label="202 Accepted" />
       <P>
-        A sending-only API key may send events. Defining an event under <Strong>Automations → Events</Strong> is
+        A sending-only API key may send events, but a key bound to one domain may not (
+        <Code>403 key_domain_bound</Code>): the automation an event starts can send from any of your domains. Defining an event under <Strong>Automations → Events</Strong> is
         optional; a definition with a schema (<Code>string</Code>, <Code>number</Code>, <Code>boolean</Code>,{' '}
         <Code>date</Code>) makes a payload of the wrong type fail with a 422 and gives the canvas field suggestions.
       </P>
@@ -168,7 +169,7 @@ export default function Automations() {
         <Code>POST /v1/automations</Code>, <Code>GET /v1/automations</Code>, <Code>GET</Code> /{' '}
         <Code>PATCH</Code> / <Code>DELETE /v1/automations/{'{id}'}</Code>, <Code>POST /v1/automations/{'{id}'}/stop</Code>,{' '}
         <Code>GET /v1/automations/{'{id}'}/runs</Code> and <Code>GET /v1/automations/{'{id}'}/runs/{'{run_id}'}</Code>.
-        These need a full-access key. <Code>steps</Code> and <Code>connections</Code> are sent together.
+        These need a full-access key that is not bound to a domain. <Code>steps</Code> and <Code>connections</Code> are sent together.
       </P>
       <Snippet code={CREATE} label="POST /v1/automations" />
       <Callout>

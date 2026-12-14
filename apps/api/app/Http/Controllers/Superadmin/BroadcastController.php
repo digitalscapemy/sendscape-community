@@ -24,7 +24,7 @@ class BroadcastController extends Controller
 {
     use PerPage;
 
-    private const STATUSES = ['draft', 'scheduled', 'sending', 'sent', 'failed'];
+    private const STATUSES = ['draft', 'scheduled', 'sending', 'paused', 'sent', 'failed'];
 
     private const GROUP_LIMIT = 50;
 

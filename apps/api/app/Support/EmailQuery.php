@@ -35,11 +35,12 @@ class EmailQuery
 
     /**
      * @param  array<string, mixed>  $q  already validated against rules()
+     * @param  int|null  $domainId  a domain-bound API key's domain: only its mail is listed
      * @return array{data: list<array<string, mixed>>, has_more: bool, next_cursor: ?string}
      *
      * @throws SendRejected on a malformed cursor
      */
-    public static function page(User $account, array $q): array
+    public static function page(User $account, array $q, ?int $domainId = null): array
     {
         $limit = (int) ($q['limit'] ?? 20);
 
@@ -55,6 +56,7 @@ class EmailQuery
         $tag = isset($q['tag']) ? array_pad(explode(':', $q['tag'], 2), 2, null) : null;
 
         $rows = $account->sendLogs()
+            ->when($domainId, fn ($b) => $b->where('domain_id', $domainId))
             ->when($after, fn ($b) => $b->where('id', '<', $after))
             ->when(! empty($q['status']), fn ($b) => $b->statusFilter($q['status']))
             ->when($tag, fn ($b) => $b->withTag($tag[0], $tag[1]))

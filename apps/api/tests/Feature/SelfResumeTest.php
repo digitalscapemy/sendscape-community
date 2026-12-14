@@ -108,6 +108,34 @@ class SelfResumeTest extends TestCase
         }
     }
 
+    public function test_the_24_hour_bounce_pause_can_be_self_resumed_but_the_severe_one_cannot(): void
+    {
+        // 6% hard bounces with 12 of them: the ordinary 24-hour bounce pause.
+        $user = User::factory()->create();
+        $this->logs($user, 'delivered', 188);
+        $this->logs($user, 'bounced', 12);
+        app(SuppressionService::class)->evaluateReputation($user->fresh());
+        $user->refresh();
+        $this->assertTrue($user->is_paused);
+        $this->assertSame('window_bounce_rate_pause', $user->paused_details['rule']);
+
+        Sanctum::actingAs($user);
+        $this->getJson('/api/health')->assertOk()->assertJsonPath('data.self_resume.eligible', true);
+
+        // 15% with 30 of them: severe - an appeal, not a button.
+        $severe = User::factory()->create();
+        $this->logs($severe, 'delivered', 170);
+        $this->logs($severe, 'bounced', 30);
+        app(SuppressionService::class)->evaluateReputation($severe->fresh());
+        $severe->refresh();
+        $this->assertSame('window_bounce_rate_severe', $severe->paused_details['rule']);
+
+        Sanctum::actingAs($severe);
+        $this->getJson('/api/health')->assertOk()
+            ->assertJsonPath('data.self_resume.eligible', false)
+            ->assertJsonPath('data.self_resume.reason', 'needs_review');
+    }
+
     public function test_an_unpaused_account_has_nothing_to_resume(): void
     {
         Sanctum::actingAs($user = User::factory()->create());

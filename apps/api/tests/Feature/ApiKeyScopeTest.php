@@ -166,4 +166,90 @@ class ApiKeyScopeTest extends TestCase
         $this->flushHeaders();
         $this->withToken($unbound)->getJson('/v1/automations')->assertOk();
     }
+
+    public function test_a_domain_bound_key_cannot_send_events(): void
+    {
+        // An event starts automations, which send from their own From - any
+        // of the account's domains - and create contacts.
+        $key = $this->mint(['domain_id' => $this->example->id])->json('plaintext');
+        $this->flushHeaders();
+
+        $this->withToken($key)->postJson('/v1/events/send', ['event' => 'user.created', 'email' => 'a@dest.com'])
+            ->assertStatus(403)->assertJsonPath('error', 'key_domain_bound');
+        $this->assertSame(0, $this->user->contacts()->count());
+
+        // Unbound keys keep working, sending-only ones included.
+        foreach ([[], ['permission' => 'sending_access']] as $body) {
+            $unbound = $this->mint($body)->json('plaintext');
+            $this->flushHeaders();
+            $this->withToken($unbound)->postJson('/v1/events/send', ['event' => 'user.created', 'email' => 'a@dest.com'])
+                ->assertStatus(202);
+        }
+    }
+
+    public function test_a_domain_bound_key_cannot_change_the_custom_limit(): void
+    {
+        $this->user->forceFill(['custom_monthly_limit' => 100])->save();
+        $key = $this->mint(['domain_id' => $this->example->id])->json('plaintext');
+
+        $this->flushHeaders();
+        $this->withToken($key)->putJson('/v1/account/limit/custom', ['limit' => null])
+            ->assertStatus(403)->assertJsonPath('error', 'key_domain_bound');
+        $this->flushHeaders();
+        $this->withToken($key)->putJson('/v1/account/limit/custom', ['limit' => 50])
+            ->assertStatus(403)->assertJsonPath('error', 'key_domain_bound');
+        $this->flushHeaders();
+        $this->withToken($key)->putJson('/v1/account/limit/custom/enable')
+            ->assertStatus(403)->assertJsonPath('error', 'key_domain_bound');
+        $this->flushHeaders();
+        $this->withToken($key)->getJson('/v1/account/limit/custom')->assertOk()->assertJsonPath('limit', 100);
+
+        $this->assertSame(100, (int) $this->user->fresh()->custom_monthly_limit);
+    }
+
+    public function test_an_api_key_can_only_tighten_the_custom_limit(): void
+    {
+        // The cap guards against a leaked key, so a key may add or lower it
+        // but never raise, clear or bypass it.
+        $key = $this->mint([])->json('plaintext');
+        $put = function (string $path, array $body = []) use ($key) {
+            $this->flushHeaders();
+
+            return $this->withToken($key)->putJson($path, $body);
+        };
+
+        $put('/v1/account/limit/custom', ['limit' => 100])->assertOk()->assertJsonPath('limit', 100);
+        $put('/v1/account/limit/custom', ['limit' => 50])->assertOk()->assertJsonPath('limit', 50);
+        $put('/v1/account/limit/custom', ['limit' => 50])->assertOk();
+
+        $put('/v1/account/limit/custom', ['limit' => 51])->assertStatus(403)->assertJsonPath('error', 'custom_limit_dashboard_only');
+        $put('/v1/account/limit/custom', ['limit' => null])->assertStatus(403)->assertJsonPath('error', 'custom_limit_dashboard_only');
+        $put('/v1/account/limit/custom/enable')->assertStatus(403)->assertJsonPath('error', 'custom_limit_dashboard_only');
+
+        $fresh = $this->user->fresh();
+        $this->assertSame(50, (int) $fresh->custom_monthly_limit);
+        $this->assertNull($fresh->custom_limit_reenabled_key);
+    }
+
+    public function test_a_domain_bound_key_reads_only_its_own_domains_sent_mail(): void
+    {
+        $full = $this->mint([])->json('plaintext');
+        $mine = $this->send($full, 'hi@example.com')->assertStatus(202)->json('id');
+        $theirs = $this->send($full, 'hi@other.com')->assertStatus(202)->json('id');
+
+        $key = $this->mint(['domain_id' => $this->example->id])->json('plaintext');
+
+        $this->flushHeaders();
+        $ids = collect($this->withToken($key)->getJson('/v1/emails')->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertSame([$mine], $ids);
+
+        $this->flushHeaders();
+        $this->withToken($key)->getJson("/v1/emails/{$mine}")->assertOk();
+        $this->flushHeaders();
+        $this->withToken($key)->getJson("/v1/emails/{$theirs}")->assertNotFound();
+
+        // The unbound key still sees both.
+        $this->flushHeaders();
+        $this->assertCount(2, $this->withToken($full)->getJson('/v1/emails')->assertOk()->json('data'));
+    }
 }

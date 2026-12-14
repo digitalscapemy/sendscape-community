@@ -37,8 +37,16 @@ class UploadStorage
 {
     public const MAX_BYTES = SendCore::MAX_ATTACHMENT_TOTAL_BYTES;
 
-    /** How long the PUT link and the browser page work. */
+    /** How long the browser page works. */
     public const UPLOAD_WINDOW_MINUTES = 60;
+
+    /**
+     * How long a presigned PUT works - capped tighter than the page. A PUT
+     * link stays valid after the upload is ready (S3 cannot revoke one), so
+     * the window an overwrite could happen in is kept short; bytesFor()
+     * refuses any object that no longer matches what finalize() recorded.
+     */
+    public const PUT_WINDOW_MINUTES = 15;
 
     /** A ready attachment upload is kept this long, then pruned. */
     public const ATTACHMENT_TTL_DAYS = 7;
@@ -113,8 +121,14 @@ class UploadStorage
     public function presignPut(Upload $upload): ?array
     {
         try {
+            // Content-Length cannot be signed into a SigV4 presigned URL (the
+            // SDK excludes it), so size is enforced on read instead.
             $options = ['ContentType' => $upload->content_type ?: 'application/octet-stream'];
-            $signed = $this->disk($upload->storage)->temporaryUploadUrl($upload->storage_key, $upload->token_expires_at, $options);
+            $expires = now()->addMinutes(self::PUT_WINDOW_MINUTES);
+            if ($upload->token_expires_at && $upload->token_expires_at->lt($expires)) {
+                $expires = $upload->token_expires_at;
+            }
+            $signed = $this->disk($upload->storage)->temporaryUploadUrl($upload->storage_key, $expires, $options);
 
             return ['url' => $signed['url'], 'headers' => $this->flattenHeaders($signed['headers'] ?? [])];
         } catch (\Throwable $e) {
@@ -238,12 +252,58 @@ class UploadStorage
             throw SendRejected::invalidAttachment($filename, 'upload_id is unknown, not uploaded yet, or expired - check it with get_upload');
         }
 
-        $bytes = rescue(fn () => $this->disk($upload->storage)->get($upload->storage_key), null, false);
+        $disk = $this->disk($upload->storage);
+
+        // The object must still be exactly what finalize() checked: a
+        // presigned PUT can overwrite it after the upload went ready (up to
+        // S3's 5 GB), and reading that whole would exhaust the worker. Size
+        // is a cheap HEAD, checked BEFORE the bytes are pulled.
+        $size = rescue(fn () => $disk->size($upload->storage_key), null, false);
+        if (! is_int($size)) {
+            // Unreadable right now (missing object, storage hiccup): refuse
+            // this send but keep the upload - a retry may work.
+            throw SendRejected::attachmentFetchFailed($filename, 'the uploaded file could not be read.');
+        }
+        if ($size < 1 || $size > self::MAX_BYTES || ($upload->size !== null && $size !== (int) $upload->size)) {
+            $this->refuseChanged($upload, $size);
+            throw SendRejected::attachmentFetchFailed($filename, 'the uploaded file changed after it was uploaded. Upload it again.');
+        }
+
+        // Bounded read: the object can still be swapped between the HEAD and
+        // the GET, so never pull more than one byte past the cap.
+        $bytes = rescue(function () use ($disk, $upload) {
+            $stream = $disk->readStream($upload->storage_key);
+            if (! is_resource($stream)) {
+                return null;
+            }
+            try {
+                return stream_get_contents($stream, self::MAX_BYTES + 1);
+            } finally {
+                fclose($stream);
+            }
+        }, null, false);
         if (! is_string($bytes) || $bytes === '') {
             throw SendRejected::attachmentFetchFailed($filename, 'the uploaded file could not be read.');
         }
 
+        if (strlen($bytes) !== $size || ($upload->sha256 && ! hash_equals((string) $upload->sha256, hash('sha256', $bytes)))) {
+            $this->refuseChanged($upload, strlen($bytes));
+            throw SendRejected::attachmentFetchFailed($filename, 'the uploaded file changed after it was uploaded. Upload it again.');
+        }
+
         return [$bytes, $upload->content_type];
+    }
+
+    /** An object that no longer matches its row is never sent; it goes. */
+    protected function refuseChanged(Upload $upload, ?int $actualSize): void
+    {
+        Log::warning('uploads: object changed after finalize - discarded', [
+            'upload' => $upload->id,
+            'recorded_size' => $upload->size,
+            'actual_size' => $actualSize,
+        ]);
+
+        $this->discard($upload);
     }
 
     /** Delete the object and the row. Best effort on the object. */

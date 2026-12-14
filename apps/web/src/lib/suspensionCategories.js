@@ -7,6 +7,8 @@ export const SUSPENSION_CATEGORIES = [
   { value: 'spam', label: 'Spam / unsolicited email', abuse: true },
   { value: 'fraud', label: 'Fraud / scam', abuse: true },
   { value: 'aup_violation', label: 'Other Acceptable Use violation', abuse: false },
+  // Set automatically on the 4th reputation pause in 30 days (AutoResume).
+  { value: 'reputation', label: 'Repeated bounce/complaint pauses', abuse: false },
   { value: 'other', label: 'Other', abuse: false },
 ]
 

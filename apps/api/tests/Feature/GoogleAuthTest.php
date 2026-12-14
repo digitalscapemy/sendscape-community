@@ -48,7 +48,7 @@ class GoogleAuthTest extends TestCase
         return $provider;
     }
 
-    protected function socialiteUser(array $attributes = []): SocialiteUser
+    protected function socialiteUser(array $attributes = [], array $raw = ['email_verified' => true]): SocialiteUser
     {
         return (new SocialiteUser)->map($attributes + [
             'id' => 'google-uid-123',
@@ -56,7 +56,7 @@ class GoogleAuthTest extends TestCase
             'nickname' => null,
             'email' => 'aina@example.com',
             'avatar' => 'https://lh3.googleusercontent.com/a/photo',
-        ]);
+        ])->setRaw($raw);
     }
 
     /*
@@ -116,9 +116,10 @@ class GoogleAuthTest extends TestCase
         $this->configureViaDb();
         $this->mockProvider()
             ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('with')->andReturnSelf()
             ->shouldReceive('redirect')->andReturn(new RedirectResponse('https://accounts.google.com/o/oauth2/auth?fake=1'));
 
-        $this->getJson('/api/auth/google/redirect')
+        $this->getJson('/api/auth/google/redirect?nonce='.self::SOCIAL_NONCE)
             ->assertOk()
             ->assertJson(['url' => 'https://accounts.google.com/o/oauth2/auth?fake=1']);
     }
@@ -150,7 +151,10 @@ class GoogleAuthTest extends TestCase
 
         $frontend = rtrim(config('app.frontend_url'), '/');
         $location = $response->assertRedirect()->headers->get('Location');
-        $this->assertStringStartsWith("{$frontend}/auth/callback?token=", $location);
+        $this->assertStringStartsWith("{$frontend}/auth/callback?code=", $location);
+        $this->assertStringNotContainsString('token=', $location);
+
+        $this->exchangeSocialCode($location)->assertOk()->assertJsonPath('new', true)->assertJsonStructure(['token']);
     }
 
     public function test_login_button_never_creates_an_account(): void
@@ -161,8 +165,8 @@ class GoogleAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
-        // No state at all: the login page's button.
-        $location = $this->get('/api/auth/google/callback')->assertRedirect()->headers->get('Location');
+        // Only the nonce: the login page's button.
+        $location = $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
 
         $this->assertStringEndsWith('/register?error=no-account', $location);
         $this->assertFalse(User::where('email', 'aina@example.com')->exists());
@@ -177,7 +181,7 @@ class GoogleAuthTest extends TestCase
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
         // A state carrying only attribution (what the login page may send).
-        $state = Crypt::encryptString(json_encode(['attr' => ['last' => ['landing' => '/']], 'at' => now()->timestamp]));
+        $state = Crypt::encryptString(json_encode(['attr' => ['last' => ['landing' => '/']], 'nonce' => hash('sha256', self::SOCIAL_NONCE), 'at' => now()->timestamp]));
 
         $location = $this->get('/api/auth/google/callback?state='.urlencode($state))
             ->assertRedirect()->headers->get('Location');
@@ -193,7 +197,7 @@ class GoogleAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
-        $state = Crypt::encryptString(json_encode(['signup' => true, 'at' => now()->subMinutes(20)->timestamp]));
+        $state = Crypt::encryptString(json_encode(['signup' => true, 'nonce' => hash('sha256', self::SOCIAL_NONCE), 'at' => now()->subMinutes(20)->timestamp]));
 
         $this->get('/api/auth/google/callback?state='.urlencode($state))->assertRedirect();
 
@@ -213,7 +217,7 @@ class GoogleAuthTest extends TestCase
             }))->andReturnSelf()
             ->shouldReceive('redirect')->andReturn(new RedirectResponse('https://accounts.google.com/o/oauth2/auth?fake=1'));
 
-        $this->getJson('/api/auth/google/redirect?intent=signup')->assertOk();
+        $this->getJson('/api/auth/google/redirect?intent=signup&nonce='.self::SOCIAL_NONCE)->assertOk();
 
         $this->assertNotNull($captured);
         $this->assertTrue(json_decode(Crypt::decryptString($captured), true)['signup']);
@@ -227,9 +231,10 @@ class GoogleAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
-        $location = $this->get('/api/auth/google/callback')->assertRedirect()->headers->get('Location');
+        $location = $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
 
-        $this->assertStringContainsString('/auth/callback?token=', $location);
+        $this->assertStringContainsString('/auth/callback?code=', $location);
+        $this->exchangeSocialCode($location)->assertOk()->assertJsonStructure(['token']);
     }
 
     public function test_returning_google_user_is_not_flagged_new(): void
@@ -240,9 +245,9 @@ class GoogleAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
-        $location = $this->get('/api/auth/google/callback')->assertRedirect()->headers->get('Location');
+        $location = $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
 
-        $this->assertStringNotContainsString('new=1', $location);
+        $this->exchangeSocialCode($location)->assertOk()->assertJsonPath('new', false);
     }
 
     public function test_callback_refuses_to_link_google_to_a_password_account(): void
@@ -257,7 +262,7 @@ class GoogleAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
-        $this->get('/api/auth/google/callback')
+        $this->get('/api/auth/google/callback'.$this->loginState())
             ->assertRedirect("{$frontend}/login?error=email-in-use");
 
         $existing->refresh();
@@ -273,7 +278,7 @@ class GoogleAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
-        $this->get('/api/auth/google/callback')->assertRedirect();
+        $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect();
 
         $this->assertNull($existing->fresh()->email_verified_at);
     }
@@ -288,7 +293,7 @@ class GoogleAuthTest extends TestCase
             ->shouldReceive('stateless')->andReturnSelf()
             ->shouldReceive('user')->andReturn($this->socialiteUser());
 
-        $this->get('/api/auth/google/callback')->assertRedirect();
+        $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect();
 
         $existing->refresh();
         $this->assertSame('google-uid-123', $existing->google_id);
@@ -303,5 +308,177 @@ class GoogleAuthTest extends TestCase
             ->assertRedirect("{$frontend}/login?error=google-unavailable");
 
         $this->assertSame(0, User::count());
+    }
+
+    /*
+    |----------------------------------------------------------------------
+    | Verified email only (M2)
+    |----------------------------------------------------------------------
+    */
+
+    public function test_an_unverified_google_email_cannot_adopt_a_passwordless_account(): void
+    {
+        $existing = User::factory()->create(['email' => 'aina@example.com', 'password' => null]);
+        $this->configureViaDb();
+        $this->mockProvider()
+            ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('user')->andReturn($this->socialiteUser([], ['email_verified' => false]));
+
+        $location = $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
+
+        $this->assertStringEndsWith('/login?error=email-unverified', $location);
+        $this->assertNull($existing->fresh()->google_id);
+    }
+
+    public function test_a_missing_or_non_boolean_email_verified_counts_as_unverified(): void
+    {
+        $existing = User::factory()->create(['email' => 'aina@example.com', 'password' => null]);
+        $this->configureViaDb();
+        $this->mockProvider()
+            ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('user')->andReturn(
+                $this->socialiteUser([], []),
+                $this->socialiteUser([], ['email_verified' => 'true']),
+            );
+
+        $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect();
+        $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect();
+
+        $this->assertNull($existing->fresh()->google_id);
+    }
+
+    public function test_an_unverified_google_email_cannot_create_an_account(): void
+    {
+        Mail::fake();
+        $this->configureViaDb();
+        $this->mockProvider()
+            ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('user')->andReturn($this->socialiteUser([], ['email_verified' => false]));
+
+        $location = $this->get('/api/auth/google/callback'.$this->signupState())->assertRedirect()->headers->get('Location');
+
+        $this->assertStringEndsWith('/login?error=email-unverified', $location);
+        $this->assertSame(0, User::count());
+    }
+
+    public function test_a_linked_google_id_still_signs_in_whatever_the_email_flag(): void
+    {
+        User::factory()->create(['email' => 'aina@example.com', 'google_id' => 'google-uid-123']);
+        $this->configureViaDb();
+        $this->mockProvider()
+            ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('user')->andReturn($this->socialiteUser([], ['email_verified' => false]));
+
+        $location = $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
+
+        $this->assertStringContainsString('/auth/callback?code=', $location);
+    }
+
+    /*
+    |----------------------------------------------------------------------
+    | Login CSRF: nonce-bound one-time code (M1)
+    |----------------------------------------------------------------------
+    */
+
+    public function test_redirect_refuses_without_a_nonce(): void
+    {
+        $this->configureViaDb();
+
+        $this->getJson('/api/auth/google/redirect')->assertStatus(422);
+        $this->getJson('/api/auth/google/redirect?nonce=short')->assertStatus(422);
+    }
+
+    public function test_redirect_packs_only_the_nonce_hash_into_state(): void
+    {
+        $this->configureViaDb();
+        $captured = null;
+        $this->mockProvider()
+            ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('with')->once()->with(Mockery::on(function ($params) use (&$captured) {
+                $captured = $params['state'] ?? null;
+
+                return true;
+            }))->andReturnSelf()
+            ->shouldReceive('redirect')->andReturn(new RedirectResponse('https://accounts.google.com/o/oauth2/auth?fake=1'));
+
+        $this->getJson('/api/auth/google/redirect?nonce='.self::SOCIAL_NONCE)->assertOk();
+
+        $state = json_decode(Crypt::decryptString($captured), true);
+        $this->assertSame(hash('sha256', self::SOCIAL_NONCE), $state['nonce']);
+        $this->assertArrayNotHasKey('signup', $state);
+    }
+
+    public function test_callback_without_a_nonce_state_is_refused(): void
+    {
+        $user = User::factory()->create(['email' => 'aina@example.com', 'google_id' => 'google-uid-123']);
+        $frontend = rtrim(config('app.frontend_url'), '/');
+        $this->configureViaDb();
+        $this->mockProvider()->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('user')->never();
+
+        $this->get('/api/auth/google/callback')->assertRedirect("{$frontend}/login?error=session-expired");
+
+        // A state from before the nonce existed is no better.
+        $legacy = Crypt::encryptString(json_encode(['signup' => true, 'at' => now()->timestamp]));
+        $this->get('/api/auth/google/callback?state='.urlencode($legacy))->assertRedirect("{$frontend}/login?error=session-expired");
+
+        $this->assertSame(0, $user->tokens()->count());
+    }
+
+    public function test_a_code_from_someone_elses_flow_cannot_be_redeemed_and_dies(): void
+    {
+        $user = User::factory()->create(['email' => 'aina@example.com', 'google_id' => 'google-uid-123']);
+        $this->configureViaDb();
+        $this->mockProvider()
+            ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('user')->andReturn($this->socialiteUser());
+
+        $location = $this->get('/api/auth/google/callback'.$this->loginState())->assertRedirect()->headers->get('Location');
+
+        // The victim's tab holds a different nonce.
+        $this->exchangeSocialCode($location, 'victim-nonce-zyxwvutsrqponmlkjihgfedcba98')->assertStatus(422);
+        // And the code is spent: the attacker cannot retry with the right one.
+        $this->exchangeSocialCode($location)->assertStatus(422);
+
+        $this->assertSame(0, $user->tokens()->count());
+    }
+
+    public function test_a_code_is_single_use_and_short_lived(): void
+    {
+        User::factory()->create(['email' => 'aina@example.com', 'google_id' => 'google-uid-123']);
+        $this->configureViaDb();
+        $this->mockProvider()
+            ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('user')->andReturn($this->socialiteUser());
+
+        $first = $this->get('/api/auth/google/callback'.$this->loginState())->headers->get('Location');
+        $this->exchangeSocialCode($first)->assertOk();
+        $this->exchangeSocialCode($first)->assertStatus(422);
+
+        $second = $this->get('/api/auth/google/callback'.$this->loginState())->headers->get('Location');
+        $this->travel(61)->seconds();
+        $this->exchangeSocialCode($second)->assertStatus(422);
+    }
+
+    public function test_a_two_factor_account_gets_its_challenge_from_the_exchange_not_the_url(): void
+    {
+        User::factory()->create([
+            'email' => 'aina@example.com',
+            'google_id' => 'google-uid-123',
+            'two_factor_secret' => 'JBSWY3DPEHPK3PXP',
+            'two_factor_confirmed_at' => now(),
+        ]);
+        $this->configureViaDb();
+        $this->mockProvider()
+            ->shouldReceive('stateless')->andReturnSelf()
+            ->shouldReceive('user')->andReturn($this->socialiteUser());
+
+        $location = $this->get('/api/auth/google/callback'.$this->loginState())->headers->get('Location');
+
+        $this->assertStringNotContainsString('challenge=', $location);
+        $this->exchangeSocialCode($location)->assertOk()
+            ->assertJsonPath('two_factor', true)
+            ->assertJsonMissingPath('token')
+            ->assertJsonStructure(['challenge']);
     }
 }

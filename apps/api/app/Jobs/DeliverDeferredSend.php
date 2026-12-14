@@ -22,6 +22,13 @@ class DeliverDeferredSend implements ShouldQueue
 
     public int $timeout = 60;
 
+    /**
+     * Releases while the region is full are not exceptions and do not count;
+     * a job that keeps THROWING stops after this many instead of retrying
+     * until retryUntil() (failed() then expires it, quota refunded).
+     */
+    public int $maxExceptions = 3;
+
     public function __construct(public int $deferredId) {}
 
     /** Releases while waiting are not failures; the wall clock is the limit. */
@@ -37,8 +44,15 @@ class DeliverDeferredSend implements ShouldQueue
             return; // Delivered or purged already.
         }
 
-        // A fast-lane worker waits briefly for a per-second slot instead of
-        // backing off 5s, so a burst drains at the region's rate.
+        // A fast-lane worker waits in-process for a per-second slot (up to
+        // SendCore::FAST_LANE_WAIT_MS) instead of releasing the job back to
+        // the database every few seconds, so a backlog costs one wait per
+        // slot, not one job round-trip per queued message.
+        // The in-flight claim lives on the SendLog row itself (queued ->
+        // sending, taken in SendCore::deliverDeferred right before the
+        // provider call): a worker killed while waiting for a BulkGate wave
+        // or a fast-lane slot leaves the row `queued` and is simply retried;
+        // one killed mid hand-off leaves it `sending` and is interrupted.
         $wait = $core->deliverDeferred($deferred, $this->queue === SendCore::FAST_LANE_QUEUE ? SendCore::FAST_LANE_WAIT_MS : 0);
 
         if ($wait !== null) {

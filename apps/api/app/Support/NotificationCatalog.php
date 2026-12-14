@@ -14,13 +14,14 @@ use InvalidArgumentException;
 class NotificationCatalog
 {
     /** Categories a user may actually toggle. `security` is absent on purpose. */
-    public const TOGGLEABLE = ['operational', 'product_news', 'usage_digest'];
+    public const TOGGLEABLE = ['operational', 'product_news', 'usage_digest', 'policy_updates'];
 
     /** The preference column backing each toggleable category. */
     protected const COLUMNS = [
         'operational' => 'notify_operational',
         'product_news' => 'notify_product_news',
         'usage_digest' => 'notify_usage_digest',
+        'policy_updates' => 'notify_policy_updates',
     ];
 
     /**

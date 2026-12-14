@@ -23,3 +23,19 @@ export function sendStatusMeta(status) {
     label: s?.label || status,
   }
 }
+
+const STALE_MS = 48 * 60 * 60 * 1000
+
+// The Reason column: why a send is still in transit (the latest SES delay, or
+// that no final result came in 48 hours), and for a final failure its cause.
+export function sendReason(row) {
+  if (!row) return ''
+  if (row.status === 'accepted' || row.status === 'delayed') {
+    if (row.status_reason) return row.status_reason
+    const age = Date.now() - new Date(row.created_at).getTime()
+    return age > STALE_MS ? 'No final result after 48 hours' : 'Waiting for the recipient server'
+  }
+  if (row.status === 'bounced') return row.bounce_sub_type || row.bounce_type || ''
+  if (row.status === 'failed' || row.status === 'rejected') return row.error || ''
+  return ''
+}

@@ -78,7 +78,17 @@ class EnforceIdempotency
         try {
             $response = $next($request);
         } catch (\Throwable $e) {
-            $row->release();
+            if (self::somethingWasSent($request)) {
+                // A message already reached the provider: releasing the key
+                // would let the client's retry send it again. Keep a verdict
+                // that says so instead.
+                $row->complete(500, [
+                    'error' => 'internal_error',
+                    'message' => 'The request failed after at least one message was sent. It will not be repeated with this Idempotency-Key; check GET /v1/emails before sending again.',
+                ], $request->attributes->get('idempotency.send_log_id'));
+            } else {
+                $row->release();
+            }
 
             throw $e;
         }
@@ -88,8 +98,11 @@ class EnforceIdempotency
         // A 200 that is really "nothing was sent, try later" (a batch refused
         // whole by quota or a pause) must stay retryable like the 429 it is.
         $retryable = (bool) $request->attributes->get('idempotency.retryable');
+        $durable = ($status >= 200 && $status < 300) || $status === 422;
 
-        if (! $retryable && (($status >= 200 && $status < 300) || $status === 422)) {
+        // Once anything went out, every verdict is durable: a retry with the
+        // same key must replay, never resend.
+        if ((! $retryable && $durable) || self::somethingWasSent($request)) {
             $body = $response instanceof JsonResponse
                 ? $response->getData(true)
                 : json_decode((string) $response->getContent(), true);
@@ -100,6 +113,13 @@ class EnforceIdempotency
         }
 
         return $response;
+    }
+
+    /** Whether this request handed at least one message to the provider. */
+    protected static function somethingWasSent(Request $request): bool
+    {
+        return $request->attributes->get('idempotency.send_log_id') !== null
+            || (bool) $request->attributes->get('idempotency.sent');
     }
 
     protected function withKey(Response $response, string $raw): Response

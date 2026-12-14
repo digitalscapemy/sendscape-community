@@ -20,9 +20,12 @@ class IdempotencyKey extends Model
      * mid-flight. It must outlast the slowest LIVE request - a batch runs
      * under set_time_limit(120), a send fetching attachments can take as long
      * - or a client retry reclaims the key while the first request is still
-     * sending and every message goes out twice.
+     * sending and every message goes out twice. 15 minutes: well past the
+     * request time limit and any stall on a slow attachment fetch or a busy
+     * provider, at the cost of a crashed request's key answering 409 a
+     * little longer.
      */
-    public const STALE_IN_PROGRESS_SECONDS = 180;
+    public const STALE_IN_PROGRESS_SECONDS = 900;
 
     protected $fillable = [];
 

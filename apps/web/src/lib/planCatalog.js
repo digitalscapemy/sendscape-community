@@ -15,29 +15,28 @@
 // Plain JS with no imports: the build scripts load it from Node.
 
 // The catalog as of 2026-11-06 (Resend parity baseline). Only a fallback - keep it roughly current.
-// price_cents / overage_per_1000_cents are the legacy MYR prices; public copy
-// uses the USD columns through planPrice() / planOverage().
+// Prices are US cents (price_usd_cents / overage_usd_per_1000_cents).
 export const DEFAULT_PLANS = {
   data: [
-    { name: 'free', family: 'free', label: 'Free', price_cents: 0, price_usd_cents: 0, monthly_limit: 5000, daily_limit: 100, domain_limit: 3, seat_limit: 1, webhook_limit: 1, log_retention_days: 30, is_featured: false },
-    { name: 'starter', family: 'starter', label: 'Pro', price_cents: 6900, price_usd_cents: 2000, monthly_limit: 50000, daily_limit: 50000, domain_limit: 10, seat_limit: 3, webhook_limit: 5, log_retention_days: 90, overage_per_1000_cents: 400, overage_usd_per_1000_cents: 90, is_featured: true },
-    { name: 'starter-100k', family: 'starter', label: 'Pro · 100k', price_cents: 0, price_usd_cents: 3500, monthly_limit: 100000, daily_limit: 100000, domain_limit: 10, seat_limit: 3, webhook_limit: 5, log_retention_days: 90, overage_usd_per_1000_cents: 90, is_featured: false },
-    { name: 'growth', family: 'growth', label: 'Scale', price_cents: 29900, price_usd_cents: 9000, monthly_limit: 100000, daily_limit: 100000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_per_1000_cents: 400, overage_usd_per_1000_cents: 90, is_featured: false },
-    { name: 'growth-200k', family: 'growth', label: 'Scale · 200k', price_cents: 0, price_usd_cents: 16000, monthly_limit: 200000, daily_limit: 200000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 80, is_featured: false },
-    { name: 'growth-500k', family: 'growth', label: 'Scale · 500k', price_cents: 0, price_usd_cents: 35000, monthly_limit: 500000, daily_limit: 500000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 70, is_featured: false },
-    { name: 'growth-1m', family: 'growth', label: 'Scale · 1M', price_cents: 0, price_usd_cents: 65000, monthly_limit: 1000000, daily_limit: 1000000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 65, is_featured: false },
-    { name: 'growth-1500k', family: 'growth', label: 'Scale · 1.5M', price_cents: 0, price_usd_cents: 82500, monthly_limit: 1500000, daily_limit: 1500000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 52, is_featured: false },
-    { name: 'growth-2500k', family: 'growth', label: 'Scale · 2.5M', price_cents: 0, price_usd_cents: 115000, monthly_limit: 2500000, daily_limit: 2500000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 46, is_featured: false },
+    { name: 'free', family: 'free', label: 'Free', price_usd_cents: 0, monthly_limit: 5000, daily_limit: 100, domain_limit: 3, seat_limit: 1, webhook_limit: 1, log_retention_days: 30, is_featured: false },
+    { name: 'starter', family: 'starter', label: 'Pro', price_usd_cents: 2000, monthly_limit: 50000, daily_limit: 50000, domain_limit: 10, seat_limit: 3, webhook_limit: 5, log_retention_days: 90, overage_usd_per_1000_cents: 90, is_featured: true },
+    { name: 'starter-100k', family: 'starter', label: 'Pro · 100k', price_usd_cents: 3500, monthly_limit: 100000, daily_limit: 100000, domain_limit: 10, seat_limit: 3, webhook_limit: 5, log_retention_days: 90, overage_usd_per_1000_cents: 90, is_featured: false },
+    { name: 'growth', family: 'growth', label: 'Scale', price_usd_cents: 9000, monthly_limit: 100000, daily_limit: 100000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 90, is_featured: false },
+    { name: 'growth-200k', family: 'growth', label: 'Scale · 200k', price_usd_cents: 16000, monthly_limit: 200000, daily_limit: 200000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 80, is_featured: false },
+    { name: 'growth-500k', family: 'growth', label: 'Scale · 500k', price_usd_cents: 35000, monthly_limit: 500000, daily_limit: 500000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 70, is_featured: false },
+    { name: 'growth-1m', family: 'growth', label: 'Scale · 1M', price_usd_cents: 65000, monthly_limit: 1000000, daily_limit: 1000000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 65, is_featured: false },
+    { name: 'growth-1500k', family: 'growth', label: 'Scale · 1.5M', price_usd_cents: 82500, monthly_limit: 1500000, daily_limit: 1500000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 52, is_featured: false },
+    { name: 'growth-2500k', family: 'growth', label: 'Scale · 2.5M', price_usd_cents: 115000, monthly_limit: 2500000, daily_limit: 2500000, domain_limit: 1000, seat_limit: 10, webhook_limit: 10, log_retention_days: 90, overage_usd_per_1000_cents: 46, is_featured: false },
   ],
   marketing: [
-    { name: 'free', family: 'free', label: 'Marketing Free', price_cents: 0, price_usd_cents: 0, contact_limit: 1000, is_featured: false },
-    { name: 'starter', family: 'starter', label: 'Pro Marketing', price_cents: 12900, price_usd_cents: 4000, contact_limit: 5000, is_featured: true },
-    { name: 'starter-10k', family: 'starter', label: 'Pro Marketing · 10k', price_cents: 0, price_usd_cents: 8000, contact_limit: 10000, is_featured: false },
-    { name: 'starter-15k', family: 'starter', label: 'Pro Marketing · 15k', price_cents: 0, price_usd_cents: 12000, contact_limit: 15000, is_featured: false },
-    { name: 'growth', family: 'starter', label: 'Pro Marketing · 25k', price_cents: 44900, price_usd_cents: 18000, contact_limit: 25000, is_featured: false },
-    { name: 'growth-50k', family: 'starter', label: 'Pro Marketing · 50k', price_cents: 0, price_usd_cents: 25000, contact_limit: 50000, is_featured: false },
-    { name: 'growth-100k', family: 'starter', label: 'Pro Marketing · 100k', price_cents: 0, price_usd_cents: 45000, contact_limit: 100000, is_featured: false },
-    { name: 'starter-150k', family: 'starter', label: 'Pro Marketing · 150k', price_cents: 0, price_usd_cents: 65000, contact_limit: 150000, is_featured: false },
+    { name: 'free', family: 'free', label: 'Marketing Free', price_usd_cents: 0, contact_limit: 1000, is_featured: false },
+    { name: 'starter', family: 'starter', label: 'Pro Marketing', price_usd_cents: 4000, contact_limit: 5000, is_featured: true },
+    { name: 'starter-10k', family: 'starter', label: 'Pro Marketing · 10k', price_usd_cents: 8000, contact_limit: 10000, is_featured: false },
+    { name: 'starter-15k', family: 'starter', label: 'Pro Marketing · 15k', price_usd_cents: 12000, contact_limit: 15000, is_featured: false },
+    { name: 'growth', family: 'starter', label: 'Pro Marketing · 25k', price_usd_cents: 18000, contact_limit: 25000, is_featured: false },
+    { name: 'growth-50k', family: 'starter', label: 'Pro Marketing · 50k', price_usd_cents: 25000, contact_limit: 50000, is_featured: false },
+    { name: 'growth-100k', family: 'starter', label: 'Pro Marketing · 100k', price_usd_cents: 45000, contact_limit: 100000, is_featured: false },
+    { name: 'starter-150k', family: 'starter', label: 'Pro Marketing · 150k', price_usd_cents: 65000, contact_limit: 150000, is_featured: false },
   ],
 }
 
@@ -79,8 +78,7 @@ export const num = (n) => Number(n).toLocaleString('en-US')
 export const priceLabel = (cents) => (cents ? `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}` : 'Free')
 
 // Prices are in USD. A catalog row from a backend that predates the USD
-// columns falls back to DEFAULT_PLANS by name, so a public page can never
-// show the legacy MYR price_cents as if it were dollars.
+// columns falls back to DEFAULT_PLANS by name.
 const fallbackRow = (p) =>
   [...DEFAULT_PLANS.data, ...DEFAULT_PLANS.marketing].find(
     (d) => d.name === p.name && d.label.startsWith('Marketing') === p.label.startsWith('Marketing')

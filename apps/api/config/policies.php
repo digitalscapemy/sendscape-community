@@ -17,22 +17,22 @@ return [
     'policies' => [
         'terms' => [
             'name' => 'Terms of Service',
-            'version' => '2026-11-13',
+            'version' => '2026-12-07',
             'path' => '/terms',
         ],
         'aup' => [
             'name' => 'Acceptable Use Policy',
-            'version' => '2026-11-13',
+            'version' => '2026-12-07',
             'path' => '/policies/acceptable-use',
         ],
         'sending' => [
             'name' => 'Sending Rules & Health Metrics',
-            'version' => '2026-11-13',
+            'version' => '2026-12-07',
             'path' => '/policies/sending-health',
         ],
         'enforcement' => [
             'name' => 'Enforcement & Appeals Policy',
-            'version' => '2026-11-13',
+            'version' => '2026-12-08',
             'path' => '/policies/enforcement',
         ],
     ],

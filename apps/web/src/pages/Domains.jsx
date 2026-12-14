@@ -14,6 +14,7 @@ import api from '../lib/api'
 import { Button, Card, Checkbox, EmptyState, Input, Label, Modal, PageHeader } from '../components/ui'
 import RegionSelect from '../components/RegionSelect'
 import StatusPill from '../components/StatusPill'
+import BrandBadge from '../components/BrandBadge'
 import { autoDeleteInfo, autoDeleteLabel, overallDomainPill } from '../lib/domainStatus'
 import { formatDate } from '../lib/dates'
 import SkeletonGroup, { SkeletonList, SkeletonPageHeader } from '../components/Skeleton'
@@ -254,6 +255,7 @@ export default function Domains() {
                       {autoDeleteLabel(autoDeleteInfo(d))}
                     </span>
                   )}
+                  <BrandBadge domain={d} />
                   <StatusPill status={overallDomainPill(d)} />
                 </div>
               </li>

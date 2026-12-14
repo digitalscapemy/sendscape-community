@@ -59,6 +59,11 @@
         .accounts label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
         .accounts input { accent-color: var(--accent-strong); margin: 0; }
         .accounts small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+        .notice { background: var(--raised); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; margin: 0 0 18px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+        .notice p { margin: 0 0 4px; }
+        .notice p:last-child { margin-bottom: 0; }
+        .notice .badge { display: inline-block; background: var(--danger-bg); color: var(--danger); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 2px 7px; border-radius: 6px; margin-bottom: 6px; }
+        .notice .target { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; word-break: break-all; }
         .who { font-size: 12.5px; color: var(--muted); margin-bottom: 18px; }
         .scopes { list-style: none; padding: 0; margin: 0 0 24px; }
         .scopes li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; font-size: 13.5px; line-height: 1.45; }

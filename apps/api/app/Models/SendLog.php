@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Support\AccountTime;
+use App\Support\SesRegions;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -28,7 +29,7 @@ class SendLog extends Model
         'user_id', 'domain_id', 'ses_message_id', 'from_address',
         'to_address', 'subject', 'channel', 'status', 'error',
         'recipients', 'reply_to', 'tags', 'headers', 'attachments', 'bounce_type', 'bounce_sub_type',
-        'opened_at', 'clicked_at', 'open_count', 'click_count',
+        'opened_at', 'clicked_at', 'open_count', 'click_count', 'insights', 'status_reason',
     ];
 
     // SQLite drops column defaults when it rebuilds a table on ALTER.
@@ -36,6 +37,34 @@ class SendLog extends Model
         'open_count' => 0,
         'click_count' => 0,
     ];
+
+    /** What the Reason column says once a message is in transit this long without a final result. */
+    public const STALE_HOURS = 48;
+
+    public const STALE_REASON = 'No final result after 48 hours';
+
+    /** SES DeliveryDelay `delayType` -> plain words for the Reason column. */
+    public const DELAY_REASONS = [
+        'MailboxFull' => 'Recipient inbox full',
+        'SpamDetected' => 'Recipient server flagged it as spam, retrying',
+        'IPFailure' => 'Recipient server is blocking the sending IP, retrying',
+        'RecipientServerError' => 'Recipient server error, retrying',
+        'TransientCommunicationFailure' => 'Could not reach the recipient server, retrying',
+        'SendingDeferral' => 'Sending deferred, retrying',
+        'InternalFailure' => 'Internal delivery error, retrying',
+        'BYOIPHostNameLookupUnavailable' => 'Recipient server lookup failed, retrying',
+        'General' => 'Temporary delivery problem, retrying',
+        'Undetermined' => 'Delayed by the recipient server, retrying',
+    ];
+
+    /** "Recipient inbox full (4.2.2)" from a delay type and the recipient's SMTP status code. */
+    public static function delayReason(?string $type, ?string $status = null): string
+    {
+        $label = self::DELAY_REASONS[$type ?? ''] ?? 'Delayed by the recipient server, retrying';
+        $status = is_string($status) ? trim($status) : '';
+
+        return mb_substr($status !== '' ? "{$label} ({$status})" : $label, 0, 255);
+    }
 
     protected function casts(): array
     {
@@ -45,6 +74,7 @@ class SendLog extends Model
             'tags' => 'array',         // name => value map (see scopeWithTag)
             'headers' => 'array',      // customer headers only
             'attachments' => 'array',  // [{filename, content_type, size}] - never content
+            'insights' => 'array',  // DeliverabilityInsights::snapshot() - never content
             'opened_at' => 'datetime',
             'clicked_at' => 'datetime',
             'open_count' => 'integer',
@@ -90,7 +120,7 @@ class SendLog extends Model
         $domainIds = Domain::withTrashed()->select('id')->where('region', $region);
 
         return $query->where(fn ($q) => $q->whereIn('domain_id', $domainIds)
-            ->when($region === \App\Support\SesRegions::default(), fn ($qq) => $qq->orWhereNull('domain_id')));
+            ->when($region === SesRegions::default(), fn ($qq) => $qq->orWhereNull('domain_id')));
     }
 
     /**
@@ -133,7 +163,10 @@ class SendLog extends Model
                 ->map(fn ($value, $name) => ['name' => (string) $name, 'value' => (string) $value])
                 ->values()
                 ->all(),
-            'status' => $this->status,
+            // 'sending' is the seconds-long in-flight claim of a deferred
+            // send (SendCore::deliverDeferred); the public enum keeps it
+            // 'queued' until the provider has answered.
+            'status' => $this->status === 'sending' ? 'queued' : $this->status,
             'error' => $this->error,
             'channel' => $this->channel,
             // In the account owner's timezone (AccountTime), like every
@@ -157,13 +190,17 @@ class SendLog extends Model
      * not-sent: 'failed' (SES errored) and 'rejected' (refused by our rails);
      * "accepted" covers every flavor of in-transit: 'accepted', 'delayed'
      * (SES is retrying after a temporary refusal) and 'queued' (accepted by
-     * us, waiting for room under the region's SES limits - RegionThrottle).
+     * us, waiting for room under the region's SES limits - RegionThrottle),
+     * plus 'sending' (a queued message being handed to the provider now).
+     * 'sending' is NOT in SENT_STATUSES: it counts toward no rate.
      */
     public function scopeStatusFilter($query, string $status)
     {
         return match ($status) {
             'failed' => $query->whereIn('status', ['failed', 'rejected']),
-            'accepted' => $query->whereIn('status', ['accepted', 'delayed', 'queued']),
+            'accepted' => $query->whereIn('status', ['accepted', 'delayed', 'queued', 'sending']),
+            // presentPublic() reports 'sending' as 'queued'; filter the same way.
+            'queued' => $query->whereIn('status', ['queued', 'sending']),
             default => $query->where('status', $status),
         };
     }

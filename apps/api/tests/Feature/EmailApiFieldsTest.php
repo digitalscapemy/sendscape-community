@@ -157,6 +157,13 @@ class EmailApiFieldsTest extends TestCase
             ->assertStatus(422)->assertJsonPath('error', 'invalid_tag');
     }
 
+    public function test_the_send_plane_tag_name_is_reserved(): void
+    {
+        // `sl` is the send log id the send plane's Lambda stamps on its sends.
+        $this->send($this->payload(['tags' => [['name' => 'SL', 'value' => '123']]]))
+            ->assertStatus(422)->assertJsonPath('error', 'invalid_tag');
+    }
+
     public function test_attachments_are_decoded_type_checked_and_inlined_by_content_id(): void
     {
         $this->send($this->payload(['attachments' => [

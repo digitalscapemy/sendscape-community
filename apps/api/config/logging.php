@@ -79,7 +79,7 @@ return [
             'username' => env('LOG_SLACK_USERNAME', env('APP_NAME', 'Laravel')),
             'emoji' => env('LOG_SLACK_EMOJI', ':boom:'),
             // Own level, not LOG_LEVEL: production runs this at `warning` so
-            // the deliberate catch-and-Log::warning blocks (auto-pause, CHIP
+            // the deliberate catch-and-Log::warning blocks (auto-pause, webhook
             // signature failures, platform mail failures) reach a human.
             'level' => env('LOG_SLACK_LEVEL', 'critical'),
             'replace_placeholders' => true,

@@ -4,6 +4,7 @@ namespace App\Contracts;
 
 use App\Exceptions\DomainRefused;
 use App\Exceptions\SendRejected;
+use App\Models\Domain;
 use App\Models\User;
 
 /**
@@ -45,9 +46,18 @@ interface SendGuard
     public function assertSender(User $user, string $from, ?string $fromName, array $context = []): void;
 
     /**
-     * A sending domain being added or verified.
+     * A sending domain being added or verified. May refuse, or let it in and
+     * hold it (Cloud: a brand-named domain verifies but cannot send).
      *
      * @throws DomainRefused
      */
     public function assertDomain(User $owner, string $domain): void;
+
+    /**
+     * Extra state the guard holds about a domain, shown on the domain list
+     * (Cloud: brand verification). Null when there is none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function presentDomain(Domain $domain): ?array;
 }

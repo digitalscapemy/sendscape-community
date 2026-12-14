@@ -8,6 +8,9 @@ paths = [
   # RSA key generated for the Domain Connect signing tests only; never used
   # in production (the live key's public half is published in DNS and differs).
   '''apps/api/tests/Fixtures/domain-connect-test-key\.pem''',
+  # Header-only fake key files the MCP tests write to check that credential
+  # files are refused as attachments. No key material.
+  '''packages/mcp/test/attachments\.test\.ts''',
 ]
 # Matched against the detected secret value.
 regexes = [

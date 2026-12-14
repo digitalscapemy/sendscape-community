@@ -64,13 +64,37 @@ Schedule::command('queue:monitor database:automations --max=20000')->hourly();
 // Sends still `accepted` hours later = an identity with no feedback channel
 // (the news.acme-events.com class of outage). Warns Slack once a day per host.
 Schedule::command('platform:delivery-health')->hourly();
+// Whole-region bounce/complaint rate - what AWS restricts us on (2026-12-05).
+Schedule::command('platform:region-reputation')->everyFifteenMinutes()->withoutOverlapping(10);
+// Mild reputation pauses on paid accounts lift 24h after the pause (or the
+// last complaint during it), strikes 1-3 only (App\Services\AutoResume).
+Schedule::command('reputation:auto-resume')->everyFifteenMinutes()->withoutOverlapping(10);
 Schedule::command('broadcasts:reap')->everyTenMinutes();
+// Bulk guard Phase 1 (config/bulk.php): blasts through the API, MCP, SMTP
+// and automations - alert for everyone, waves for unproven accounts.
+Schedule::command('sends:bulk-watch')->everyMinute()->withoutOverlapping(5);
 // Scheduled broadcasts start on the minute. The mutex (cache, so
 // CACHE_STORE=database stays load-bearing) plus per-row locking in the command
 // keep two ticks from starting one broadcast twice.
 Schedule::command('broadcasts:dispatch-scheduled')->everyMinute()->withoutOverlapping(10);
 Schedule::command('queue:prune-failed --hours=168')->dailyAt('03:30');
+// Accepted/delayed sends with no final event after 48h: say so in the Reason column.
+Schedule::command('sends:close-stale')->hourlyAt(50)->withoutOverlapping(30);
 
 // Automations: delays that are over and wait_for_event timeouts. Claims are
 // conditional UPDATEs, so an overlapping tick can never resume a run twice.
 Schedule::command('automations:wake')->everyMinute()->withoutOverlapping(10);
+
+// Send plane (config/sendplane.php, infra/send-plane): results and SES events
+// pulled from SQS by short-lived runs of the existing scheduler - no extra
+// EasyPanel service. Each run polls for ~55s; withoutOverlapping keeps one per
+// slot. Raise sendplane.result_slots / event_slots when one is not enough.
+// Every command is a no-op until SENDPLANE_STACKS lists a region.
+foreach (range(1, max(1, (int) config('sendplane.result_slots', 2))) as $slot) {
+    Schedule::command("sendplane:results --slot={$slot}")->everyMinute()->withoutOverlapping(5)->runInBackground();
+}
+foreach (range(1, max(1, (int) config('sendplane.event_slots', 2))) as $slot) {
+    Schedule::command("sendplane:events --slot={$slot}")->everyMinute()->withoutOverlapping(5)->runInBackground();
+}
+Schedule::command('sendplane:sweep')->everyFiveMinutes()->withoutOverlapping(10);
+Schedule::command('sendplane:sync')->everyFiveMinutes()->withoutOverlapping(5);

@@ -43,6 +43,14 @@ export default function Broadcasts() {
         <Code>{'<b>Ana</b>'}</Code> shows as text rather than becoming markup; a fallback is your own template and is
         left as written. An unknown tag with no fallback renders as nothing, never as raw braces.
       </P>
+      {isCloud && (
+        <P className="mt-3">
+          A merge tag cannot decide where a link goes. A broadcast with a tag in a link or image address before the
+          domain - such as <Code>{'<a href="{{url}}">'}</Code> or <Code>{'https://{{shop}}.example.com'}</Code> - is
+          refused when you send or schedule it. Write the full address and put the tag after the domain instead:{' '}
+          <Code>{'https://yourshop.com/?id={{id}}'}</Code>.
+        </P>
+      )}
 
       <H2 id="unsubscribe">Unsubscribe, handled for you</H2>
       <P>
@@ -57,6 +65,12 @@ export default function Broadcasts() {
       <H2 id="rules">Rules of the road</H2>
       <UL>
         <li>Broadcasts go only to subscribed contacts, deduplicated across groups.</li>
+        <li>
+          Every broadcast goes out in waves - 50 recipients, then 100, 200, 1,000 and 5,000, then the rest - and waits
+          a few minutes after each wave for its bounces. A clean list carries on by itself. If the first waves bounce
+          or draw complaints well above a healthy list, the broadcast pauses: the rest stays queued, and you resume it
+          (the waves start again from 50) or stop it from the broadcast page.
+        </li>
         <li>
           A test send is a real email through your domain: it counts like any send for reputation and uses one
           unit of your transactional quota per address, but writes no recipient row and never spends the free-tier

@@ -11,6 +11,7 @@ import {
   HlShieldCheck,
 } from './NavIcons'
 import { useAuth } from '../auth/AuthContext'
+import PolicyNotice from './PolicyNotice'
 import Shell from './Shell'
 import { dash, dashboardBase } from '../lib/paths'
 import { edition, withExtras } from '../edition'
@@ -66,6 +67,15 @@ export default function AppShell() {
       layoutId="nav-active-pill"
       sidebarWidget={user?.is_suspended || !edition.SidebarWidget ? null : <edition.SidebarWidget key={account?.id ?? user?.id} />}
       contentKey={String(account?.id ?? user?.id ?? '')}
+      notice={
+        user?.is_suspended ? null : (
+          <>
+            {/* Announced policy changes, until someone on the account confirms them. */}
+            <PolicyNotice key={`policy-${account?.id ?? user?.id}`} />
+            {edition.DashboardNotice && <edition.DashboardNotice key={account?.id ?? user?.id} />}
+          </>
+        )
+      }
       navExtra={
         user?.is_superadmin ? (
           <NavLink

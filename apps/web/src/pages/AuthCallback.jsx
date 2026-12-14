@@ -1,30 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { dash } from '../lib/paths'
+import api from '../lib/api'
+import { safeNext } from '../lib/safeRedirect'
 import { useAuth } from '../auth/AuthContext'
 import { Spinner } from '../components/ui'
 import TwoFactorChallengeForm from '../components/TwoFactorChallengeForm'
-import { AuthLayout } from './Login'
+import { AuthLayout, takeSocialNonce } from './Login'
 import { edition } from '../edition'
 
 // Lands here after a social sign-in (Google, GitHub).
 //
 // Google cannot carry Login's ?next=, so a page that needs the person back
 // after sign-in (OAuthContinue - connecting an AI assistant) leaves the path
-// in sessionStorage. Same-site paths only, read once.
+// in sessionStorage. Same-origin paths only (safeNext), read once.
 function takePostLoginNext() {
   try {
     const next = sessionStorage.getItem('postLoginNext')
     sessionStorage.removeItem('postLoginNext')
-    return next && next.startsWith('/') && !next.startsWith('//') ? next : null
+    return safeNext(next)
   } catch {
     return null
   }
 }
 //
-// Two possible params: ?token= for an ordinary sign-in, or ?challenge= when the
-// account has two-factor on. The second exists because the OAuth callback would
-// otherwise be a way straight past 2FA.
+// The backend leaves only ?code= - a one-time code good for 60 seconds, never
+// a token. It is redeemed by POST together with the nonce this tab stored when
+// it started the flow (startSocialSignIn), so a callback link from someone
+// else's sign-in cannot log this browser into their account (login CSRF).
+// The exchange answers with a token, or with a 2FA challenge when the account
+// has two-factor on (the callback would otherwise be a way past it).
 export default function AuthCallback() {
   const [params] = useSearchParams()
   const { adoptToken, adoptSession } = useAuth()
@@ -37,27 +42,32 @@ export default function AuthCallback() {
     if (ran.current) return
     ran.current = true
 
-    const pendingChallenge = params.get('challenge')
-    if (pendingChallenge) {
-      setChallenge(pendingChallenge)
+    const code = params.get('code')
+    const nonce = takeSocialNonce()
+    // Keep the code out of history and out of any Referer from here on.
+    window.history.replaceState(window.history.state, '', window.location.pathname)
+
+    if (!code || !nonce) {
+      setError('This sign-in link is not valid in this browser. Please sign in again.')
       return
     }
 
-    const token = params.get('token')
-    if (!token) {
-      setError('Missing sign-in token.')
-      return
-    }
-
-    adoptToken(token)
-      .then((u) => {
-        // new=1: this sign-in CREATED the account (SocialAuthController).
-        if (params.get('new') === '1') {
-          edition.afterSignup('social')
+    api
+      .post('/auth/social/exchange', { code, nonce })
+      .then(({ data }) => {
+        if (data.two_factor) {
+          setChallenge(data.challenge)
+          return null
         }
-        navigate(takePostLoginNext() ?? dash(u), { replace: true })
+        return adoptToken(data.token).then((u) => {
+          // new: this sign-in CREATED the account (SocialAuthController).
+          if (data.new) {
+            edition.afterSignup('social')
+          }
+          navigate(takePostLoginNext() ?? dash(u), { replace: true })
+        })
       })
-      .catch(() => setError('Could not complete sign-in.'))
+      .catch(() => setError('Could not complete sign-in. Please sign in again.'))
   }, [params, adoptToken, navigate])
 
   if (challenge) {
@@ -78,7 +88,7 @@ export default function AuthCallback() {
   }
 
   return (
-    <div className="grid-paper flex h-full items-center justify-center bg-bg">
+    <div data-theme="dark" className="landing-theme auth-space flex min-h-dvh items-center justify-center bg-bg">
       {error ? (
         <div className="text-center">
           <p className="text-sm text-danger">{error}</p>

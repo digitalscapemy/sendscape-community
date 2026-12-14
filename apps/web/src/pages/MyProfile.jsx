@@ -300,15 +300,21 @@ function TwoFactorCard() {
   const on = !!user.two_factor_enabled
 
   async function withPasswordPrompt(path, label) {
-    // Google-only accounts have no password to confirm; the API asks them for
-    // an authenticator code instead.
-    const secret = user.has_password
-      ? window.prompt(`${label}\n\nConfirm your password:`)
-      : window.prompt(`${label}\n\nEnter a code from your authenticator app:`)
+    // These actions strip or reveal the second factor, so the API wants a code
+    // from the authenticator (or a recovery code) every time - plus the
+    // password when the account has one. Google-only accounts have none.
+    let password = null
+    if (user.has_password) {
+      password = window.prompt(`${label}\n\nConfirm your password:`)
+      if (!password) return null
+    }
 
-    if (!secret) return null
+    const code = window.prompt(
+      `${label}\n\nEnter a code from your authenticator app (or a recovery code):`
+    )
+    if (!code) return null
 
-    return user.has_password ? { current_password: secret } : { code: secret }
+    return user.has_password ? { current_password: password, code } : { code }
   }
 
   async function showCodes(regenerate = false) {
@@ -448,7 +454,9 @@ function EnrollTwoFactorModal({ open, onClose, onDone }) {
           err.response?.data?.message ||
           'Could not start the setup.'
       )
-      setStep(user.has_password ? 'password' : 'start')
+      // A password-less account that is refused (stale sign-in) has nothing
+      // to retry here - stop the spinner and leave just the message.
+      setStep(user.has_password ? 'password' : 'failed')
     } finally {
       setBusy(false)
     }
@@ -502,6 +510,14 @@ function EnrollTwoFactorModal({ open, onClose, onDone }) {
             </Button>
           </div>
         </form>
+      )}
+
+      {step === 'failed' && (
+        <div className="flex justify-end">
+          <Button variant="outline" type="button" onClick={onClose}>
+            Close
+          </Button>
+        </div>
       )}
 
       {(step === 'start' || (step === 'scan' && !setup)) && (

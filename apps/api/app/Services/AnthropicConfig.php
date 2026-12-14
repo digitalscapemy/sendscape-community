@@ -6,7 +6,7 @@ use App\Models\Setting;
 
 /**
  * Anthropic (Claude) credentials for "Build with AI" in the automation
- * editor. Same resolution model as ChipConfig: superadmin-saved settings
+ * editor. Same resolution model as GoogleAuthConfig: superadmin-saved settings
  * win, env is the fallback, the key is write-only.
  */
 class AnthropicConfig

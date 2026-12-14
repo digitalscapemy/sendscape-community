@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Exceptions\SendRejected;
 use App\Http\Controllers\Api\Concerns\EnforcesKeyDomain;
 use App\Http\Controllers\Controller;
+use App\Models\ApiKey;
 use App\Services\SendCore;
 use App\Support\EmailPayload;
 use App\Support\EmailQuery;
+use App\Support\SendChannel;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -29,7 +31,7 @@ class EmailController extends Controller
         try {
             $data = EmailPayload::validate($request->all());
             $this->assertKeyMaySendFrom($request->attributes->get('api_key'), $request->user(), $data['from']);
-            $log = $this->core->send($request->user(), $data, channel: 'api');
+            $log = $this->core->send($request->user(), $data, channel: SendChannel::forApiRequest($request));
         } catch (SendRejected $e) {
             return response()->json(['error' => $e->reason, 'message' => $e->getMessage()], $e->status);
         }
@@ -51,7 +53,11 @@ class EmailController extends Controller
      */
     public function show(Request $request, int $id): JsonResponse
     {
-        $log = $request->user()->sendLogs()->find($id);
+        // A domain-bound key reads only its own domain's mail; another
+        // domain's email is the same 404 as a foreign one.
+        $log = $request->user()->sendLogs()
+            ->when($this->keyDomainId($request), fn ($q, $domainId) => $q->where('domain_id', $domainId))
+            ->find($id);
 
         abort_unless($log, 404, 'No email with that id.');
 
@@ -64,9 +70,17 @@ class EmailController extends Controller
         $q = $request->validate(EmailQuery::rules());
 
         try {
-            return response()->json(EmailQuery::page($request->user(), $q));
+            return response()->json(EmailQuery::page($request->user(), $q, $this->keyDomainId($request)));
         } catch (SendRejected $e) {
             return response()->json(['error' => $e->reason, 'message' => $e->getMessage()], $e->status);
         }
+    }
+
+    /** The domain a bound API key is confined to, null for an unbound key. */
+    protected function keyDomainId(Request $request): ?int
+    {
+        $key = $request->attributes->get('api_key');
+
+        return $key instanceof ApiKey ? $key->domain_id : null;
     }
 }

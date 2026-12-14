@@ -1,91 +1,59 @@
-import { useEffect } from 'react'
-import { Link, useLocation } from 'react-router-dom'
-import ThemeToggle from './ThemeToggle'
+import { Link } from 'react-router-dom'
 import Logo from './Logo'
-import { SUPPORT_EMAIL } from '../lib/snippets'
+import { isCloud } from '../edition'
 
-// Shared shell for the public, unauthenticated pages (/docs, /terms, /privacy).
-// These render outside AppShell, so the header/footer mirror Landing's - and
-// unlike inside AppShell, the window is the scroll container, so plain anchors
-// and hash links work normally.
-export default function PublicPageLayout({ title, subtitle, maxWidth = 'max-w-3xl', children }) {
-  const { hash } = useLocation()
-
-  // <title>, description and canonical come from SeoSync (src/lib/publicRoutes.js).
-  useEffect(() => {
-    if (!hash) return
-    document.getElementById(hash.slice(1))?.scrollIntoView()
-  }, [hash])
-
+// Shell for the small public card pages that live in core: /unsubscribe,
+// /email-preferences and /invite. Dark-only with the indigo accent, like the
+// marketing site and the sign-in pages (data-theme="dark" + .landing-theme
+// scope the tokens to this subtree, so there is no theme toggle). The backdrop
+// is the sign-in one (.auth-space / .auth-glow in index.css).
+//
+// Deliberately no marketing nav: the people who open an unsubscribe or
+// preferences link are a customer's recipients, not Sendscape prospects.
+//
+// The policy pages have their own shell in the Cloud edition
+// (src/cloud/components/landing/LegalShell.jsx). Core never imports from
+// src/cloud, so the two stay separate.
+export default function PublicCardLayout({ children }) {
   return (
-    <div className="grid-paper flex min-h-full flex-col bg-bg">
-      <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-6 py-5">
-        <Link to="/" className="flex items-center gap-2">
-          <Logo className="h-[22px] w-auto text-text" />
+    <div
+      data-theme="dark"
+      className="landing-theme auth-space relative isolate flex min-h-dvh flex-col overflow-hidden bg-bg"
+    >
+      <div aria-hidden="true" className="auth-glow pointer-events-none absolute inset-0 -z-10" />
+      <header className="mx-auto flex w-full max-w-5xl justify-center px-6 pt-10 pb-2">
+        <Link to="/" aria-label="Sendscape home" className="transition-opacity hover:opacity-85">
+          <Logo className="h-8 w-auto text-text" />
         </Link>
-        <ThemeToggle />
       </header>
 
-      <main className={`mx-auto w-full ${maxWidth} flex-1 px-6 py-10`}>
-        <h1 className="text-2xl font-semibold tracking-tight text-text">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
-        <div className="mt-8 space-y-8">{children}</div>
-      </main>
+      <main className="mx-auto flex w-full max-w-[28rem] flex-1 items-center px-4 py-10">{children}</main>
 
       <PublicFooter />
     </div>
   )
 }
 
+// The card the pages above put their content in - the sign-in card's look.
+export const publicCard =
+  'w-full rounded-3xl border border-border-glass bg-surface/90 px-8 py-10 text-center shadow-[0_30px_80px_-20px_rgba(0,0,0,0.6)]'
+
 export function PublicFooter() {
-  return (
-    <footer className="mx-auto w-full max-w-5xl px-6 py-6 text-center text-xs text-muted">
-      <span>
-        © {new Date().getFullYear()} Sendscape
-      </span>
-      <span className="mx-2">·</span>
-      <Link to="/docs" className="hover:text-text">
-        Docs
-      </Link>
-      <span className="mx-2">·</span>
-      <Link to="/terms" className="hover:text-text">
-        Terms
-      </Link>
-      <span className="mx-2">·</span>
-      <Link to="/privacy" className="hover:text-text">
-        Privacy
-      </Link>
-      <span className="mx-2">·</span>
-      <Link to="/policies/acceptable-use" className="hover:text-text">
-        Acceptable use
-      </Link>
-    </footer>
-  )
-}
+  const links = [
+    { to: '/docs', label: 'Docs' },
+    isCloud && { to: '/terms', label: 'Terms' },
+    isCloud && { to: '/privacy', label: 'Privacy' },
+    isCloud && { to: '/policies/acceptable-use', label: 'Acceptable use' },
+  ].filter(Boolean)
 
-export function Section({ id, title, children }) {
   return (
-    <section id={id}>
-      <h2 className="text-lg font-semibold text-text">{title}</h2>
-      <div className="mt-2 space-y-3 text-sm leading-relaxed text-muted">{children}</div>
-    </section>
-  )
-}
-
-export function LegalList({ items }) {
-  return (
-    <ul className="list-disc space-y-1 pl-5">
-      {items.map((item, i) => (
-        <li key={i}>{item}</li>
+    <footer className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-center gap-x-5 gap-y-2 px-6 py-8 text-xs text-muted">
+      <span>© {new Date().getFullYear()} Sendscape</span>
+      {links.map((l) => (
+        <Link key={l.to} to={l.to} className="transition-colors hover:text-text">
+          {l.label}
+        </Link>
       ))}
-    </ul>
-  )
-}
-
-export function SupportEmail() {
-  return (
-    <a href={`mailto:${SUPPORT_EMAIL}`} className="text-accent hover:underline">
-      {`${SUPPORT_EMAIL}`}
-    </a>
+    </footer>
   )
 }

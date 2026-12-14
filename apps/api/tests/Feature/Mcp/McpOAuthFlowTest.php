@@ -6,6 +6,9 @@ use App\Mail\SecurityAlert;
 use App\Models\McpConnection;
 use App\Models\Membership;
 use App\Models\User;
+use App\Services\AccountPurger;
+use App\Support\AccountHooks;
+use App\Support\BaseAccountHook;
 use App\Support\Roles;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -139,6 +142,83 @@ class McpOAuthFlowTest extends McpTestCase
         $this->registerClient()->assertSuccessful()->assertJsonStructure(['client_id']);
         $this->registerClient('https://evil.example/callback')->assertStatus(400);
         $this->assertNotContains('*', config('mcp.redirect_domains'));
+    }
+
+    public function test_registration_accepts_the_redirects_real_clients_use(): void
+    {
+        foreach ([
+            self::CALLBACK,
+            'https://claude.com/api/mcp/auth_callback',
+            'https://chatgpt.com/connector_platform_oauth_redirect',
+            'http://localhost:6274/oauth/callback', // MCP inspector
+            'http://127.0.0.1:33418/',               // VS Code loopback
+            'http://localhost/callback',
+            'http://[::1]:8080/cb',
+            'cursor://anysphere.cursor-retrieval/oauth/user-sendscape/callback',
+            'vscode://vscode.github-authentication/did-authenticate',
+            'claude://claude.ai/settings/connectors',
+        ] as $uri) {
+            $this->registerClient($uri)->assertCreated();
+        }
+    }
+
+    public function test_registration_refuses_redirects_that_hand_the_code_elsewhere(): void
+    {
+        foreach ([
+            'https://evil.example/callback',
+            'https://claude.ai.evil.example/cb',
+            'http://claude.ai/api/mcp/auth_callback',   // https only off loopback
+            'http://localhost:x@evil.example/cb',       // userinfo: real host is evil.example
+            'http://127.0.0.1:80@evil.example/cb',
+            'http://localhost.evil.example/cb',
+            'https://claude.ai/cb#frag',
+            'cursor://user@anysphere.cursor-retrieval/cb',
+            'javascript://claude.ai/%0Aalert(1)',
+            'data://text/html,hi',
+            'file://localhost/etc/passwd',
+            'evilapp://callback',
+        ] as $uri) {
+            $this->registerClient($uri)
+                ->assertStatus(400)
+                ->assertJsonPath('error', 'invalid_redirect_uri');
+        }
+
+        $this->assertSame(0, DB::table('oauth_clients')->count());
+    }
+
+    public function test_consent_screen_labels_the_app_unverified_and_shows_where_the_code_goes(): void
+    {
+        $user = User::factory()->create(['name' => 'alice']);
+        $clientId = $this->registerClient()->json('client_id');
+        [$query] = $this->authorizeQuery($clientId);
+        $this->get("/oauth/authorize?{$query}");
+        $this->signInViaHandoff($user);
+
+        $this->get("/oauth/authorize?{$query}")->assertOk()
+            ->assertSee('Unverified app')
+            ->assertSee('claude.ai/api/mcp/auth_callback');
+    }
+
+    public function test_consent_screen_marks_a_loopback_redirect_as_a_local_app(): void
+    {
+        $user = User::factory()->create(['name' => 'alice']);
+        $redirect = 'http://127.0.0.1:33418/callback';
+        $clientId = $this->registerClient($redirect)->json('client_id');
+        $query = http_build_query([
+            'client_id' => $clientId,
+            'redirect_uri' => $redirect,
+            'response_type' => 'code',
+            'scope' => 'mcp:use',
+            'state' => 'xyz',
+            'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', Str::random(64), true)), '+/', '-_'), '='),
+            'code_challenge_method' => 'S256',
+        ]);
+        $this->get("/oauth/authorize?{$query}");
+        $this->signInViaHandoff($user);
+
+        $this->get("/oauth/authorize?{$query}")->assertOk()
+            ->assertSee('127.0.0.1:33418/callback')
+            ->assertSee('This is an app on this device.');
     }
 
     public function test_a_signed_out_person_is_sent_to_the_spa_to_sign_in(): void
@@ -333,5 +413,73 @@ class McpOAuthFlowTest extends McpTestCase
         // The person is told, in the alert email, which assistants to reconnect.
         Mail::assertQueued(SecurityAlert::class, fn (SecurityAlert $mail) => $mail->event === 'security.password_changed'
             && $mail->templateVars()['mcp_apps'] === 'Claude');
+    }
+
+    /** Make the purge take the tombstone branch (Cloud: invoices kept). */
+    private function keepTombstone(): void
+    {
+        $this->app->instance('test.keeps-tombstone', new class extends BaseAccountHook
+        {
+            public function keepsTombstone(User $user): bool
+            {
+                return true;
+            }
+        });
+        $this->app->tag(['test.keeps-tombstone'], AccountHooks::TAG);
+    }
+
+    public function test_deleting_the_account_revokes_every_mcp_grant(): void
+    {
+        $user = User::factory()->create(['name' => 'alice']);
+        [$token, $clientId] = $this->connect($user, $user);
+        $this->mcp($token, 'tools/list')->assertOk();
+
+        // An authorization code minted but not yet exchanged.
+        DB::table('oauth_auth_codes')->insert([
+            'id' => 'pending-code', 'user_id' => $user->id, 'client_id' => $clientId,
+            'scopes' => '["mcp:use"]', 'revoked' => false, 'expires_at' => now()->addMinutes(10),
+        ]);
+
+        $this->keepTombstone();
+        app(AccountPurger::class)->purge($user->fresh());
+
+        $this->assertNotNull($user->fresh()->purged_at);
+        $this->assertSame(0, McpConnection::count());
+        $this->assertSame(0, DB::table('oauth_access_tokens')->where('user_id', $user->id)->where('revoked', false)->count());
+        $this->assertSame(0, DB::table('oauth_refresh_tokens')->where('revoked', false)->count());
+        $this->assertSame(0, DB::table('oauth_auth_codes')->where('user_id', $user->id)->count());
+
+        app('auth')->forgetGuards();
+        $this->mcp($token, 'tools/list')->assertUnauthorized();
+    }
+
+    public function test_a_tombstone_cannot_use_mcp_even_with_a_live_token(): void
+    {
+        $user = User::factory()->create(['name' => 'alice']);
+        [$token] = $this->connect($user, $user);
+        $this->mcp($token, 'tools/list')->assertOk();
+
+        // Belt and braces: whatever credential survived, a purged row is refused.
+        DB::table('users')->where('id', $user->id)->update(['purged_at' => now()]);
+        app('auth')->forgetGuards();
+
+        $this->mcp($token, 'tools/list')->assertUnauthorized()->assertJsonPath('error', 'unauthenticated');
+    }
+
+    public function test_a_tombstone_web_session_cannot_approve_a_new_client(): void
+    {
+        $user = User::factory()->create(['name' => 'alice']);
+        $clientId = $this->registerClient()->json('client_id');
+        [$query] = $this->authorizeQuery($clientId);
+        $this->get("/oauth/authorize?{$query}");
+        $this->signInViaHandoff($user);
+        $consent = $this->get("/oauth/authorize?{$query}")->assertOk();
+        preg_match('/name="auth_token" value="([^"]+)"/', $consent->getContent(), $m);
+
+        DB::table('users')->where('id', $user->id)->update(['purged_at' => now()]);
+        app('auth')->forgetGuards();
+
+        $this->post('/oauth/approve', ['auth_token' => $m[1], 'account' => $user->id])->assertForbidden();
+        $this->assertSame(0, McpConnection::count());
     }
 }

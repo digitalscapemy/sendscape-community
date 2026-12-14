@@ -10,7 +10,7 @@ import api from './api'
 // limit = over it the account goes under review (sending continues);
 // pause_limit = the automatic pause, only on pause_min_volume sends or more.
 export const DEFAULT_THRESHOLDS = {
-  bounce_rate: { limit: 0.04, warn_at: 0.02, pause_limit: 0.05 },
+  bounce_rate: { limit: 0.04, warn_at: 0.02, pause_limit: 0.05, pause_min_volume: 30, pause_min_count: 10, severe_limit: 0.1, severe_min_count: 20 },
   complaint_rate: { limit: 0.0008, warn_at: 0.0004, pause_limit: 0.001, severe_limit: 0.01, severe_min_count: 5 },
   pause_min_volume: 1000,
   window_hours: 24,
@@ -36,7 +36,17 @@ export const POLICY_LINKS = {
 }
 
 // Effective date of the current texts (config/policies.php on the backend).
-export const POLICY_EFFECTIVE = '13 November 2026'
+export const POLICY_EFFECTIVE = '7 December 2026'
+// Sending Rules + Enforcement were revised for domain disable and the
+// customer's own limits (config/policies.php 'sending' / 'enforcement').
+export const SENDING_POLICY_EFFECTIVE = '7 December 2026'
+// Enforcement gained automatic resume, probation after every resume and
+// suspension on the 4th pause (config/policies.php 'enforcement').
+export const ENFORCEMENT_POLICY_EFFECTIVE = '8 December 2026'
+
+// Public API flood caps, per account (backend AppServiceProvider: the
+// 'send', 'send-batch' and 'emails-read' limiters). Keep in step with it.
+export const API_RATE_LIMITS = { send: 600, batch: 20, read: 300 }
 
 /** "5%", "0.1%", "0.05%" - no trailing zeros. */
 export function pct(fraction, digits = 2) {

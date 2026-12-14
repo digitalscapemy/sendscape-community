@@ -92,10 +92,11 @@ class SecurityEventsTest extends TestCase
         ]);
 
         // A Google-only account has no password to confirm - that is a "set".
+        // Setting one needs a fresh provider sign-in, i.e. a real new token.
         $google = User::factory()->create(['password' => null, 'google_id' => 'g-1']);
-        Sanctum::actingAs($google);
+        $this->app['auth']->forgetGuards();
 
-        $this->putJson('/api/settings/password', [
+        $this->withToken($google->createToken('dashboard')->plainTextToken)->putJson('/api/settings/password', [
             'password' => 'firstpassword123',
             'password_confirmation' => 'firstpassword123',
         ])->assertOk();

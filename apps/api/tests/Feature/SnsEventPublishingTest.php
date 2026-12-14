@@ -90,6 +90,7 @@ class SnsEventPublishingTest extends TestCase
         $this->publish('DeliveryDelay', $delay); // SNS at-least-once
 
         $this->assertSame('delayed', $log->fresh()->status);
+        $this->assertSame('Recipient inbox full (4.2.2)', $log->fresh()->status_reason);
         $this->assertSame(1, SendLogEvent::where('send_log_id', $log->id)->where('type', 'delayed')->count());
         $delayed = $this->events('email.delivery_delayed');
         $this->assertCount(1, $delayed);
@@ -102,6 +103,7 @@ class SnsEventPublishingTest extends TestCase
         // A later delay event (new timestamp) is a new timeline row + webhook; status stays delayed.
         $this->publish('DeliveryDelay', ['deliveryDelay' => ['delayType' => 'General', 'timestamp' => '2026-09-10T13:00:00.000Z', 'delayedRecipients' => [['emailAddress' => 'user@gmail.com']]]]);
         $this->assertCount(2, $this->events('email.delivery_delayed'));
+        $this->assertSame('Temporary delivery problem, retrying', $log->fresh()->status_reason, 'the latest delay wins');
 
         // Delivery from the configuration set, then the identity notification of the same delivery.
         $this->publish('Delivery', ['delivery' => ['timestamp' => '2026-09-10T14:00:00.000Z', 'smtpResponse' => '250 ok', 'recipients' => ['user@gmail.com']]]);

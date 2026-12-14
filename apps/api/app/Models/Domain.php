@@ -69,7 +69,17 @@ class Domain extends Model
             'inbound_foreign_mx' => 'array',
             'inbound_addresses' => 'array',
             'inbound_endpoint_ids' => 'array',
+            'disabled_at' => 'datetime',
+            'disabled_details' => 'array',
+            'reenabled_at' => 'datetime',
+            'fast_lane_at' => 'datetime',
         ];
+    }
+
+    /** Sending stopped on this domain's own rates (DomainHealth, Mailgun's model). */
+    public function isDisabled(): bool
+    {
+        return $this->disabled_at !== null;
     }
 
     public function user(): BelongsTo

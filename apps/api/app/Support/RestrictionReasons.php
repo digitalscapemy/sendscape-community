@@ -23,6 +23,7 @@ class RestrictionReasons
                 SuspensionCategories::SPAM => 'We found that your account was used to send unsolicited email (spam) to people who did not ask to hear from you.',
                 SuspensionCategories::FRAUD => 'We found that your account was used for fraud or a scam, or was opened with false or misleading information.',
                 SuspensionCategories::AUP_VIOLATION => 'We found that your account was used in a way our Acceptable Use Policy does not allow.',
+                SuspensionCategories::REPUTATION => 'Sending on your account was paused '.(($r->details['strike'] ?? null) ?: 'four').' times within 30 days because recipients reported your email as spam, or too many messages bounced. After the third pause the next one suspends the account.',
                 default => null,
             };
 
@@ -110,6 +111,12 @@ class RestrictionReasons
                     'Delete purchased, rented, scraped or old lists entirely.',
                     'Submit an appeal with proof of how your recipients opted in (sign-up form, date, double opt-in).',
                 ],
+                SuspensionCategories::REPUTATION => [
+                    'Stop sending to anyone who did not explicitly ask to hear from you, and delete purchased, rented, scraped or old lists.',
+                    'Remove every address that has bounced (see Suppressions) and validate new sign-ups.',
+                    'Use double opt-in and make the unsubscribe link easy to find.',
+                    'Submit an appeal explaining what you changed so the same list problem does not happen again.',
+                ],
                 SuspensionCategories::FRAUD => [
                     'Submit an appeal with accurate details of who you are and what your business does.',
                     'Include anything that confirms your identity or business (website, company registration).',
@@ -163,6 +170,7 @@ class RestrictionReasons
             return match ($r->source) {
                 SuspensionCategories::PHISHING, SuspensionCategories::FRAUD, SuspensionCategories::AUP_VIOLATION => DashboardUrl::public('/policies/acceptable-use#prohibited'),
                 SuspensionCategories::SPAM => DashboardUrl::public('/policies/acceptable-use#consent'),
+                SuspensionCategories::REPUTATION => DashboardUrl::public('/policies/sending-health'),
                 default => DashboardUrl::public('/policies/enforcement'),
             };
         }

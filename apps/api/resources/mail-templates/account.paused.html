@@ -5,6 +5,10 @@
 
 [callout tone="danger"]<strong>Why:</strong> {{explanation}}<br>{{reason}}[/callout]
 
+{{#if auto_resume_at}}<p><strong>Sending resumes by itself on {{auto_resume_at}}</strong> if no new spam complaints arrive before then (each new complaint moves it 24 hours later). Fix the list now: after it resumes, sending runs under a 7-day probation with a lower daily limit, and a breach pauses it again.</p>{{/if}}
+
+{{#if strike_number}}{{#if final_warning}}[callout tone="danger"]<strong>Final warning:</strong> this is pause {{strike_number}} of {{strike_max}} in 30 days. One more pause before 30 clean days suspends the account.{{#if top_domain}}<br>Most of the problem came from <strong>{{top_domain}}</strong>{{#if top_broadcast}}, broadcast "{{top_broadcast}}"{{/if}}. Clean that list first.{{/if}}[/callout]{{else}}<p>This is pause <strong>{{strike_number}} of {{strike_max}}</strong> in the last 30 days. Pause {{strike_max}} is the final warning; one more after it suspends the account. The count clears after 30 days with no pause.</p>{{/if}}{{/if}}
+
 {{#if metric_label}}[stats]
 [row label="{{metric_label}}"]{{metric_value}}[/row]
 {{#if metric_limit}}[row label="Limit"]{{metric_limit}}[/row]{{/if}}
@@ -19,6 +23,8 @@
 {{#if fix_4}}<li>{{fix_4}}</li>{{/if}}
 {{#if fix_5}}<li>{{fix_5}}</li>{{/if}}
 </ul>
+
+<p><strong>Start with your bounced addresses.</strong> <a href="{{bounces_url}}">Download the list of addresses that bounced</a> and remove them from your sends before you appeal.</p>
 
 [button url="{{appeal_url}}"]Submit an appeal[/button]
 

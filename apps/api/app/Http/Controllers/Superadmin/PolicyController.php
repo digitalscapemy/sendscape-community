@@ -34,16 +34,19 @@ class PolicyController extends Controller
 
     public function announce(Request $request, PolicyAnnouncer $announcer, SecurityLog $log): JsonResponse
     {
+        // `policies` (several, one email) or the older single `policy`.
         $data = $request->validate([
-            'policy' => ['required', Rule::in(array_keys(Policies::all()))],
+            'policies' => ['required_without:policy', 'array', 'min:1'],
+            'policies.*' => ['string', Rule::in(array_keys(Policies::all()))],
+            'policy' => ['required_without:policies', Rule::in(array_keys(Policies::all()))],
             'summary' => ['required', 'string', 'min:10', 'max:2000'],
         ]);
+        $policies = array_values(array_unique($data['policies'] ?? [$data['policy']]));
 
-        $result = $announcer->announce($data['policy'], $data['summary'], $request->user());
+        $result = $announcer->announce($policies, $data['summary'], $request->user());
 
         $log->record('admin.policy_announced', null, [
-            'policy' => $data['policy'],
-            'version' => Policies::version($data['policy']),
+            'policies' => array_map(fn ($p) => ['policy' => $p, 'version' => Policies::version($p)], $policies),
             'queued' => $result['queued'],
         ]);
 

@@ -35,12 +35,22 @@ class SendRejected extends Exception
 
     public static function brandImpersonation(string $detail): self
     {
-        return new self('brand_impersonation', "{$detail} Sending is paused while we review this account. Contact ".Brand::supportEmail()." if this is a mistake.", 403);
+        return new self('brand_impersonation', "{$detail} Sending is paused while we review this account. Contact ".Brand::supportEmail().' if this is a mistake.', 403);
+    }
+
+    /**
+     * A protected brand on the sender or a lookalike link, with no
+     * authorization covering it. The account is NOT paused: only this
+     * message is refused, and the customer can apply for brand verification.
+     */
+    public static function brandVerificationRequired(string $detail, string $brand): self
+    {
+        return new self('brand_verification_required', "{$detail} Using {$brand} on this domain needs brand verification. Apply under Domains > Brand verification; other mail keeps sending.", 403);
     }
 
     public static function contentBlocked(string $detail): self
     {
-        return new self('content_blocked', "This message looks like phishing ({$detail}). Sending is paused while we review this account. Contact ".Brand::supportEmail()." if this is a mistake.", 403);
+        return new self('content_blocked', "This message looks like phishing ({$detail}). Sending is paused while we review this account. Contact ".Brand::supportEmail().' if this is a mistake.', 403);
     }
 
     public static function domainNotVerified(string $domain): self
@@ -56,6 +66,24 @@ class SendRejected extends Exception
     public static function quotaExceeded(string $period): self
     {
         return new self('quota_exceeded', "Your {$period} sending quota has been reached.", 429, $period);
+    }
+
+    /** Pay-as-you-go reached its cap: a monthly refusal, with its own words. */
+    public static function overageCapReached(): self
+    {
+        return new self('quota_exceeded', 'Your monthly sending quota and its pay-as-you-go cap have been reached. Raise the cap on the Billing page or wait for the next period.', 429, 'monthly');
+    }
+
+    /** The customer's own monthly cap (Mailgun's custom sending limit). */
+    public static function customLimitReached(int $limit): self
+    {
+        return new self('custom_limit_reached', "Your custom sending limit of {$limit} emails this period has been reached. Re-enable sending or raise the limit.", 429);
+    }
+
+    /** One sending domain disabled on its own bounce/complaint rate (Mailgun's model). */
+    public static function domainDisabled(string $domain): self
+    {
+        return new self('domain_disabled', "Sending from '{$domain}' is disabled because its bounce or complaint rate went over the limit. Contact ".Brand::supportEmail().' to re-enable it.', 403);
     }
 
     public static function tooManyRecipients(int $max): self

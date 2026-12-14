@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Concerns;
 
 use App\Models\Membership;
 use App\Models\User;
+use App\Services\AutoResume;
+use App\Services\SelfResume;
 use App\Support\Roles;
 
 /**
@@ -35,6 +37,7 @@ trait PresentsAccount
             'marketing_plan' => $account->marketing_plan,
             'is_paused' => $account->is_paused,
             'paused_reason' => $account->paused_reason,
+            'sending_notice' => $this->sendingNotice($account),
             'role' => $role,
             'is_owner' => $role === Roles::OWNER,
             // Resolved server-side so the SPA never re-implements the role
@@ -42,6 +45,41 @@ trait PresentsAccount
             // serialization surface for the person.
             'abilities' => Roles::abilitiesFor($role),
         ];
+    }
+
+    /**
+     * The dashboard-wide banner (Shell): a pause - with when it lifts by
+     * itself, or that it needs an appeal - or a running probation. Null when
+     * there is nothing to say. Only queries while paused, which is rare, so
+     * /auth/me stays cheap.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function sendingNotice(User $account): ?array
+    {
+        if ($account->isSuspended()) {
+            return null; // limited mode explains itself
+        }
+
+        if ($account->is_paused) {
+            $at = app(AutoResume::class)->resumesAt($account);
+
+            return [
+                'type' => 'paused',
+                'resumes_at' => $at?->toIso8601String(),
+                'self_resume' => app(SelfResume::class)->eligibility($account)['eligible'],
+            ];
+        }
+
+        if ($account->onProbation()) {
+            return [
+                'type' => 'probation',
+                'until' => $account->probation_until->toIso8601String(),
+                'daily_limit' => (int) $account->probation_daily_limit,
+            ];
+        }
+
+        return null;
     }
 
     /** Every account this person may act as, for the switcher. */

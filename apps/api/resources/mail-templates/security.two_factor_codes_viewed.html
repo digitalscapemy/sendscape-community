@@ -1,0 +1,16 @@
+[eyebrow]Security alert[/eyebrow]
+<h1>Your recovery codes were viewed</h1>
+<p>Hi {{user_name|there}},</p>
+<p>Your two-factor recovery codes were shown on screen, after your password and a two-factor code were confirmed. Anyone who has those codes can sign in without your authenticator app.</p>
+
+[stats]
+[row label="When"]{{happened_at}}[/row]
+{{#if ip}}[row label="IP address"]{{ip}}[/row]{{/if}}
+{{#if device}}[row label="Device"]{{device}}[/row]{{/if}}
+[/stats]
+
+<p>If this was you, there is nothing to do. If it was not, change your password, replace your recovery codes and revoke any session you do not recognise.</p>
+
+[button url="{{profile_url}}"]Review account security[/button]
+
+[muted]Security alerts are always sent and cannot be switched off.[/muted]

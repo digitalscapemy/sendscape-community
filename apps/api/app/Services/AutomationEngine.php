@@ -68,7 +68,23 @@ class AutomationEngine
             || $account->automationRuns()->where('status', 'waiting')->where('waiting_for', $event)->exists();
     }
 
-    public function ingest(User $account, string $event, ?Contact $contact, array $payload = [], string $source = 'api', ?string $email = null): ContactEvent
+    /** Is a run of this contact parked on a wait_for_event for this event? */
+    public function isAwaited(User $account, string $event, Contact $contact): bool
+    {
+        if ($this->switch->paused()) {
+            return false;
+        }
+
+        return $account->automationRuns()->where('status', 'waiting')->where('waiting_for', $event)
+            ->where('contact_id', $contact->id)->exists();
+    }
+
+    /**
+     * $enrol = false only resumes runs already waiting for the event and
+     * starts none: an open/click on mail an automation sent must still end
+     * "wait until opened", but never trigger a new run (M19 self-feeding).
+     */
+    public function ingest(User $account, string $event, ?Contact $contact, array $payload = [], string $source = 'api', ?string $email = null, bool $enrol = true): ContactEvent
     {
         $record = $account->contactEvents()->create([
             'contact_id' => $contact?->id,
@@ -130,6 +146,10 @@ class AutomationEngine
             }
         }
 
+        if (! $enrol) {
+            return $record;
+        }
+
         // 2. Enrol: every enabled automation this event triggers.
         $automations = $account->automations()
             ->where('status', 'enabled')
@@ -138,10 +158,37 @@ class AutomationEngine
             ->get();
 
         foreach ($automations as $automation) {
+            if (! $this->mayEnrol($automation, $contact)) {
+                continue;
+            }
             $this->enrol($automation, $contact, $payload, $record);
         }
 
         return $record;
+    }
+
+    /**
+     * Re-entry guard for event-triggered enrolment: one active run per
+     * contact per automation, and at most one enrolment per
+     * marketing.automation.reentry_seconds. A burst of the same event - or an
+     * automation whose own mail feeds its trigger - cannot fan out runs.
+     * The manual "enrol a contact" endpoint calls enrol() directly and is
+     * not limited by this.
+     */
+    protected function mayEnrol(Automation $automation, Contact $contact): bool
+    {
+        $active = AutomationRun::where('automation_id', $automation->id)
+            ->where('contact_id', $contact->id)
+            ->whereIn('status', AutomationRun::ACTIVE)
+            ->exists();
+        if ($active) {
+            return false;
+        }
+
+        $seconds = (int) config('marketing.automation.reentry_seconds', 60);
+
+        // Atomic claim: two copies of one event arriving together enrol once.
+        return $seconds <= 0 || Cache::add("automation:enrol:{$automation->id}:{$contact->id}", 1, $seconds);
     }
 
     public function enrol(Automation $automation, Contact $contact, array $payload, ?ContactEvent $record = null): AutomationRun
@@ -210,11 +257,51 @@ class AutomationEngine
                 }
 
                 $started = now();
+                $claim = null;
+
+                if ($step['type'] === 'send_email') {
+                    // A send claimed by an earlier attempt that never wrote
+                    // its outcome: the worker died (killed, timed out) while
+                    // talking to the provider. The email may well have gone
+                    // out, so it is never sent twice - recorded and skipped.
+                    $stale = AutomationRunStep::where('run_id', $run->id)->where('step_key', $key)
+                        ->where('status', 'sending')->latest('id')->first();
+                    if ($stale) {
+                        $stale->forceFill([
+                            'status' => 'interrupted',
+                            'error' => 'interrupted: the worker stopped while sending this email. It was not sent again, so it may or may not have been delivered.',
+                            'completed_at' => now(),
+                        ])->save();
+                        Log::warning('Automation send interrupted; not resent', ['run' => $run->id, 'step' => $key]);
+
+                        $run->current_step_key = $run->version->next($key, 'default');
+                        $run->save();
+
+                        continue;
+                    }
+
+                    // Claimed BEFORE the provider call, so a retry can tell.
+                    $claim = AutomationRunStep::create([
+                        'run_id' => $run->id, 'step_key' => $key, 'type' => $step['type'],
+                        'status' => 'sending', 'started_at' => $started,
+                    ]);
+                }
+
                 try {
                     $result = $this->execute($run, $step);
                 } catch (\Throwable $e) {
                     Log::warning('Automation step crashed', ['run' => $run->id, 'step' => $key, 'error' => $e->getMessage()]);
                     $result = ['status' => 'failed', 'error' => 'internal_error'];
+                }
+
+                if ($result['status'] === 'waiting' && ! empty($result['retry'])) {
+                    // Not sent (bulk waves, daily ceiling): park on THIS step;
+                    // wakeBatch() runs it again at wake_at. No step row - the
+                    // attempt that does send writes it.
+                    $claim?->delete();
+                    $this->transition($run, 'waiting', ['wake_at' => $result['wake_at'], 'waiting_for' => null]);
+
+                    return;
                 }
 
                 if ($result['status'] === 'waiting') {
@@ -237,11 +324,15 @@ class AutomationEngine
                     return;
                 }
 
-                AutomationRunStep::create([
-                    'run_id' => $run->id, 'step_key' => $key, 'type' => $step['type'], 'status' => $result['status'],
-                    'output' => $result['output'] ?? null, 'error' => $result['error'] ?? null,
-                    'started_at' => $started, 'completed_at' => now(),
-                ]);
+                $outcome = [
+                    'status' => $result['status'], 'output' => $result['output'] ?? null,
+                    'error' => $result['error'] ?? null, 'completed_at' => now(),
+                ];
+                if ($claim) {
+                    $claim->forceFill($outcome)->save();
+                } else {
+                    AutomationRunStep::create(['run_id' => $run->id, 'step_key' => $key, 'type' => $step['type'], 'started_at' => $started] + $outcome);
+                }
 
                 if ($result['status'] === 'failed') {
                     $this->finish($run, 'failed', $result['error'] ?? 'failed');
@@ -351,7 +442,12 @@ class AutomationEngine
             $step = $run->version?->step((string) $run->current_step_key);
             $type = $step['type'] ?? null;
             $edge = $type === 'wait_for_event' ? 'timeout' : 'default';
-            $next = $step ? $run->version->next($step['key'], $edge) : null;
+            // A send parked by the bulk waves or the daily ceiling runs again.
+            $next = match (true) {
+                ! $step => null,
+                $type === 'send_email' => $step['key'],
+                default => $run->version->next($step['key'], $edge),
+            };
 
             $claimed = AutomationRun::whereKey($run->id)
                 ->where('status', 'waiting')
@@ -363,7 +459,9 @@ class AutomationEngine
                 ]);
 
             if ($claimed && $step) {
-                $this->finishParkedStep($run, $step['key'], $type === 'wait_for_event' ? ['timed_out' => true] : null);
+                if ($type !== 'send_email') {
+                    $this->finishParkedStep($run, $step['key'], $type === 'wait_for_event' ? ['timed_out' => true] : null);
+                }
                 $this->dispatch($run->id);
                 $woken++;
             }
@@ -497,20 +595,57 @@ class AutomationEngine
             ],
         ];
 
+        $counted = null;
+        $marketingKey = null;
         try {
             if ($sandbox) {
                 // Sandbox mailboxes never reach SES; send() owns that path,
                 // and it refuses List-Unsubscribe-Post as a customer header.
+                // send() runs the bulk guard for the `automation` channel.
                 unset($payload['headers']);
                 $log = $this->core->send($user, $payload, 'automation');
             } else {
                 $domain = $this->core->resolveVerifiedDomain($user, $config['from']);
-                $log = $this->core->sendBroadcast($user, $domain, $payload, 'automation');
-                if ($sendCap !== null) {
-                    QuotaCounter::incrementMarketingFor($user);
+
+                // Per-account daily ceiling: over it, the send waits for the
+                // next day rather than failing the run.
+                $counted = $this->countDailySend($user);
+                if ($counted === false) {
+                    return $this->retryAt(now()->addDay()->startOfDay()->addSeconds(random_int(0, 3600)), 'daily_cap');
                 }
+
+                // Same bulk guard as the API/SMTP/MCP doors (sendBroadcast
+                // has none of its own): a blast from an account that is
+                // neither proven nor fast lane goes out in waves. Fingerprint
+                // the TEMPLATE subject: merge tags would make every
+                // contact's subject look like a different message.
+                $bulk = app(BulkGate::class)->admit($user, 'automation', (string) ($config['subject'] ?? ''), 1, $domain);
+                if ($bulk !== null) {
+                    $this->uncountDailySend($counted);
+
+                    return $this->retryAt(now()->addSeconds(max(1, (int) $bulk['delay'])), BulkGate::VERDICT);
+                }
+
+                // Take the free-tier marketing unit BEFORE the send with one
+                // conditional UPDATE, so concurrent runs cannot both take the
+                // last unit (the check above is only a cheap early exit).
+                if ($sendCap !== null) {
+                    $marketingKey = QuotaCounter::reserveMarketingFor($user, $sendCap);
+                    if ($marketingKey === null) {
+                        $this->uncountDailySend($counted);
+
+                        return ['status' => 'failed', 'error' => 'Free plan monthly marketing send cap reached. Upgrade to continue.'];
+                    }
+                }
+
+                $log = $this->core->sendBroadcast($user, $domain, $payload, 'automation');
             }
         } catch (SendRejected $e) {
+            $this->uncountDailySend($counted);
+            if ($marketingKey !== null) {
+                QuotaCounter::releaseMarketingFor($user, $marketingKey);
+            }
+
             if ($e->reason === 'recipient_suppressed') {
                 return ['status' => 'skipped', 'error' => 'suppressed'];
             }
@@ -519,6 +654,61 @@ class AutomationEngine
         }
 
         return ['status' => 'completed', 'output' => ['email_id' => $log->id, 'to' => $contact->email, 'subject' => $rendered['subject']]];
+    }
+
+    /**
+     * Park a send step to run again at $at (it was not sent).
+     *
+     * @return array{status: string, retry: bool, wake_at: mixed, output: array}
+     */
+    protected function retryAt(\DateTimeInterface $at, string $reason): array
+    {
+        return ['status' => 'waiting', 'retry' => true, 'wake_at' => $at, 'output' => ['held' => $reason]];
+    }
+
+    /**
+     * The account's automation-email ceiling for today: the larger of the
+     * configured floor and its contact limit, or null for none.
+     */
+    public static function dailySendCap(User $user): ?int
+    {
+        $floor = (int) config('marketing.automation.daily_send_cap', 2000);
+
+        return $floor > 0 ? max($floor, (int) $user->contact_limit) : null;
+    }
+
+    /**
+     * Count one automation send against today's ceiling. Returns the cache
+     * key it was counted under (null = no ceiling), or false when the
+     * ceiling is reached - nothing is counted then.
+     */
+    protected function countDailySend(User $user): string|false|null
+    {
+        $cap = self::dailySendCap($user);
+        if ($cap === null) {
+            return null;
+        }
+
+        $key = "automation:sends:{$user->id}:".now()->toDateString();
+        Cache::add($key, 0, 172800);
+
+        if ((int) Cache::increment($key) <= $cap) {
+            return $key;
+        }
+
+        Cache::decrement($key);
+        if (Cache::add("automation:cap-alerted:{$user->id}:".now()->toDateString(), 1, 86400)) {
+            Log::warning('Automation daily send ceiling reached; sends wait for tomorrow', ['user' => $user->id, 'cap' => $cap]);
+        }
+
+        return false;
+    }
+
+    protected function uncountDailySend(string|false|null $key): void
+    {
+        if (is_string($key)) {
+            Cache::decrement($key);
+        }
     }
 
     /**

@@ -78,6 +78,20 @@ class TwoFactorChallenge
         return true;
     }
 
+    /**
+     * Take the challenge out of the cache in one step. Null when it was
+     * already used (or never existed): the caller that gets the state is the
+     * one that finishes the sign-in.
+     *
+     * @return array{user_id: int, remember?: bool, attempts: int, expires_at: int}|null
+     */
+    public static function pull(string $id): ?array
+    {
+        $state = Cache::pull(static::key($id));
+
+        return is_array($state) ? $state : null;
+    }
+
     public static function forget(string $id): void
     {
         Cache::forget(static::key($id));

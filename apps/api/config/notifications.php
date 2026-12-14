@@ -12,6 +12,8 @@
  *   security     - ALWAYS sent, no column, no toggle (locked row in the UI)
  *   product_news - default OFF, explicit opt-in (PDPA 2024 + CAN-SPAM)
  *   usage_digest - default ON,  suppressible
+ *   policy_updates - default ON, suppressible; whoever turns it off is told
+ *                  by the dashboard notice instead (PolicyNotices)
  *
  * always: true means no preference can suppress it. Reserved for mail we are
  * contractually or operationally obliged to send - receipts, plan changes,
@@ -21,7 +23,7 @@
 
 return [
     'from' => [
-        'platform' => env('MAIL_FROM_ADDRESS', 'no-reply@'.(parse_url((string) env('FRONTEND_URL', 'http://localhost'), PHP_URL_HOST) ?: 'localhost')),
+        'platform' => env('MAIL_FROM_ADDRESS', 'noreply@'.(parse_url((string) env('FRONTEND_URL', 'http://localhost'), PHP_URL_HOST) ?: 'localhost')),
 
         // A separate identity for marketing mail, so newsletter engagement can
         // never drag transactional deliverability. Same verified domain as
@@ -47,6 +49,12 @@ return [
         // could silence "we are removing your domain" would be a bug.
         'domain.expiring' => ['category' => 'operational', 'always' => true],
         'domain.removed' => ['category' => 'operational', 'always' => true],
+        'domain.region_moved' => ['category' => 'operational', 'always' => true],
+        // A decision on something the customer asked for, or a change to how
+        // their mail is sent: never silenceable.
+        'fast_lane.approved' => ['category' => 'operational', 'always' => true],
+        'fast_lane.rejected' => ['category' => 'operational', 'always' => true],
+        'fast_lane.revoked' => ['category' => 'operational', 'always' => true],
         'reputation.warning' => ['category' => 'operational', 'always' => false],
         'broadcast.finished' => ['category' => 'operational', 'always' => false],
         'webhooks.endpoint_disabled' => ['category' => 'operational', 'always' => false],
@@ -73,6 +81,9 @@ return [
 
         // A change to the terms of the account. A legal notice, not news.
         'policy.updated' => ['category' => 'operational', 'always' => true],
+        // What PolicyAnnouncer sends now: ONE email listing every policy in
+        // the announcement. Suppressible - the dashboard notice backs it up.
+        'policies.updated' => ['category' => 'policy_updates', 'always' => false],
 
         // --- Security (always, no toggle) --------------------------------
         'security.password_changed' => ['category' => 'security', 'always' => true],
@@ -85,6 +96,7 @@ return [
         'security.two_factor_disabled' => ['category' => 'security', 'always' => true],
         'security.two_factor_locked' => ['category' => 'security', 'always' => true],
         'security.two_factor_codes_regenerated' => ['category' => 'security', 'always' => true],
+        'security.two_factor_codes_viewed' => ['category' => 'security', 'always' => true],
         // The reset link itself. Security-class so no preference can hide it.
         'security.password_reset' => ['category' => 'security', 'always' => true],
 

@@ -19,6 +19,7 @@ export const BROADCAST_PILL = {
   draft: { status: 'draft', label: 'Draft' },
   scheduled: { status: 'accepted', label: 'Scheduled' },
   sending: { status: 'pending', label: 'Sending' },
+  paused: { status: 'paused', label: 'Paused' },
   sent: { status: 'delivered', label: 'Sent' },
   failed: { status: 'failed', label: 'Failed' },
 }

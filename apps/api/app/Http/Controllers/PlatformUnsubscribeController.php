@@ -12,8 +12,9 @@ use Illuminate\Http\JsonResponse;
  * from UnsubscribeController, which is the CUSTOMER's audience surface. A
  * Sendscape user is not one of their own marketing contacts, and the two must
  * never be able to touch each other's state - a platform unsubscribe here
- * writes only users.notify_product_news, exactly as the customer-side one
- * writes only contacts.unsubscribed_at.
+ * writes only users.notify_product_news (and, from the policy-update email,
+ * users.notify_policy_updates), exactly as the customer-side one writes only
+ * contacts.unsubscribed_at.
  *
  * What this does NOT switch off, and must not: operational alerts, security
  * alerts, the usage digest, and every billing notice. Those are service mail.
@@ -27,12 +28,26 @@ class PlatformUnsubscribeController extends Controller
         return response()->json(['data' => [
             'email' => $this->maskEmail($user->email),
             'subscribed' => (bool) $user->notify_product_news,
+            'policy_updates' => (bool) $user->notify_policy_updates,
         ]]);
     }
 
     public function unsubscribe(string $token): JsonResponse
     {
         $this->optOut($this->userFor($token));
+
+        return response()->json(['data' => true]);
+    }
+
+    /**
+     * Stop policy-update emails (the link in that email). Policy changes are
+     * then shown in the dashboard instead, where they must be acknowledged
+     * (PolicyNotices) - so the account is still told, just not by email.
+     */
+    public function stopPolicyUpdates(string $token): JsonResponse
+    {
+        $user = $this->userFor($token);
+        $user->forceFill(['notify_policy_updates' => false])->save();
 
         return response()->json(['data' => true]);
     }

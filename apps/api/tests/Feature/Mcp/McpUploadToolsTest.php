@@ -4,9 +4,9 @@ namespace Tests\Feature\Mcp;
 
 use App\Models\ApiKey;
 use App\Models\Upload;
-use App\Services\UploadStorage;
 use App\Models\User;
 use App\Services\DnsLookup;
+use App\Services\UploadStorage;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -95,6 +95,59 @@ class McpUploadToolsTest extends McpTestCase
         $this->use('get_upload', ['upload_id' => $upload->id])
             ->assertJsonPath('result.structuredContent.status', 'ready')
             ->assertJsonPath('result.structuredContent.size', 5);
+    }
+
+    public function test_an_upload_overwritten_after_it_went_ready_is_refused_and_removed(): void
+    {
+        // A presigned PUT stays valid after the upload is ready; a second PUT
+        // (up to S3's 5 GB) must never be read whole or sent.
+        $this->verifiedDomain($this->user);
+        $upload = $this->createUpload('notes.txt');
+        app('uploads.disk')->put($upload->storage_key, 'hello');
+        $this->use('get_upload', ['upload_id' => $upload->id])->assertJsonPath('result.structuredContent.status', 'ready');
+
+        app('uploads.disk')->put($upload->storage_key, str_repeat('x', 4096));
+
+        $this->use('send_email', [
+            'from' => 'a@example.com', 'to' => ['x@dest.com'], 'subject' => 's', 'text' => 't',
+            'attachments' => [['filename' => 'notes.txt', 'upload_id' => $upload->id]],
+        ])->assertJsonPath('result.isError', true)->assertSee('changed after it was uploaded');
+
+        $this->assertNull(Upload::find($upload->id));
+        $this->assertFalse(app('uploads.disk')->exists($upload->storage_key));
+    }
+
+    public function test_a_same_size_overwrite_is_caught_by_the_checksum(): void
+    {
+        $this->verifiedDomain($this->user);
+        $upload = $this->createUpload('notes.txt');
+        app('uploads.disk')->put($upload->storage_key, 'hello');
+        $this->use('get_upload', ['upload_id' => $upload->id])->assertJsonPath('result.structuredContent.status', 'ready');
+
+        app('uploads.disk')->put($upload->storage_key, 'HELLO');
+
+        $this->use('send_email', [
+            'from' => 'a@example.com', 'to' => ['x@dest.com'], 'subject' => 's', 'text' => 't',
+            'attachments' => [['filename' => 'notes.txt', 'upload_id' => $upload->id]],
+        ])->assertJsonPath('result.isError', true)->assertSee('changed after it was uploaded');
+        $this->assertSame(0, $this->user->sendLogs()->where('status', 'accepted')->count());
+    }
+
+    public function test_the_presigned_put_lives_at_most_fifteen_minutes(): void
+    {
+        $seen = null;
+        app('uploads.disk')->buildTemporaryUploadUrlsUsing(function ($path, $expiration) use (&$seen) {
+            $seen = $expiration;
+
+            return ['url' => 'https://storage.test/'.$path, 'headers' => []];
+        });
+
+        $upload = $this->createUpload('notes.txt');
+
+        $this->assertNotNull($seen);
+        $this->assertTrue($seen->lte(now()->addMinutes(UploadStorage::PUT_WINDOW_MINUTES)->addSecond()));
+        // The browser page keeps its own, longer window.
+        $this->assertTrue($upload->token_expires_at->gt(now()->addMinutes(UploadStorage::PUT_WINDOW_MINUTES)));
     }
 
     public function test_an_image_is_an_attachment_that_expires_and_never_gets_a_public_url(): void

@@ -10,6 +10,7 @@ use App\Mail\Transport\MailTransport;
 use App\Models\ApiKey;
 use App\Models\Broadcast;
 use App\Models\Domain;
+use App\Models\FastLaneRequest;
 use App\Models\User;
 use App\Support\DomainOwnership;
 use App\Support\PublicSuffixList;
@@ -96,7 +97,8 @@ class DomainManager
             throw DomainRefused::blocked();
         }
 
-        // Lookalike brand domains (meta-support.com): refused, owner paused.
+        // Edition guard. Cloud lets a brand-named domain (meta-support.com) in
+        // but holds it for brand verification - it may verify, never send.
         app(SendGuard::class)->assertDomain($owner, $domainName);
 
         $this->assertRegistrable($owner, $domainName, $allowSubdomain);
@@ -181,6 +183,11 @@ class DomainManager
         ];
 
         if ($existing) {
+            // Fast lane was reviewed for the domain as it was; a re-added
+            // domain starts over (remove() clears it too - rows removed
+            // before that fix may still carry the stamp). Cleared before
+            // restore() so the row never comes back with the stamp on.
+            $existing->forceFill(['fast_lane_at' => null]);
             $existing->restore();
             $existing->update($settings + [
                 'dkim_tokens' => $identity['tokens'],
@@ -412,6 +419,12 @@ class DomainManager
 
     public function remove(Domain $domain, User $owner): void
     {
+        // Fast lane does not survive removal: re-adding the domain must go
+        // through review again. No mail - the customer removed it themselves.
+        app(FastLane::class)->revoke($domain, 'The domain was removed.', mail: false);
+        FastLaneRequest::where('domain_id', $domain->id)->where('status', 'pending')
+            ->update(['status' => 'withdrawn', 'review_note' => 'The domain was removed.', 'updated_at' => now()]);
+
         $this->tracking->teardown($domain, $owner->sesTenantName());
         $this->teardown->remove($domain, $owner->sesTenantName());
 
@@ -461,6 +474,9 @@ class DomainManager
         if ($enforceLimit && $to->domains()->count() >= $to->domain_limit) {
             throw DomainRefused::limitReached($to->domain_limit);
         }
+
+        // Fast lane was granted to the old owner's use of this domain.
+        app(FastLane::class)->revoke($domain, 'The domain moved to another account.', mail: false);
 
         DB::transaction(function () use ($domain, $to, $trashed) {
             // The target's old soft-deleted row still holds the unique
@@ -512,8 +528,12 @@ class DomainManager
             'tracking_subdomain' => $domain->tracking_subdomain,
             'tracking_status' => $domain->tracking_status,
             'sending_enabled' => $domain->sending_enabled,
+            // Disabled on its own bounce/complaint rate (DomainHealth); null when sending.
+            'disabled' => DomainHealth::present($domain),
             'track_opens' => (bool) $domain->track_opens,
             'track_clicks' => (bool) $domain->track_clicks,
+            // Per-domain fast lane (App\Services\FastLane); null when off.
+            'fast_lane_at' => $domain->fast_lane_at?->toIso8601String(),
             'verified_at' => $domain->verified_at,
             'last_checked_at' => $domain->last_checked_at,
             // Removed automatically on this date unless verified first
@@ -533,6 +553,9 @@ class DomainManager
                 ? ['required' => true, 'record' => DomainOwnership::record($domain)]
                 : ['required' => false],
             'inbound' => $this->inbound->present($domain),
+            // Cloud: brand verification state (required / pending / authorized
+            // / rejected); null when no protected brand is involved.
+            'brand' => app(SendGuard::class)->presentDomain($domain),
         ];
     }
 
@@ -625,6 +648,94 @@ class DomainManager
     protected function verifiedByAnotherUser(Domain $domain): bool
     {
         return self::verifiedElsewhere($domain->domain, $domain->id);
+    }
+
+    /**
+     * Operator: move a domain to another SES region (e.g. its region was
+     * paused by AWS). Same row, so API keys bound to it, SMTP credentials,
+     * logs and settings stay. A new identity (new Easy DKIM keys) is created
+     * in $to and wired like a fresh add; the old one is torn down best effort
+     * (a paused region still answers identity calls). The row goes back to
+     * pending until the customer publishes the new records - verify() and
+     * domains:poll switch sending on again by themselves.
+     *
+     * Refuses an inbound-enabled domain: receiving is regional too and its
+     * MX would need moving separately.
+     */
+    public function moveRegion(Domain $domain, string $to): Domain
+    {
+        $from = $domain->region;
+        $owner = $domain->user;
+
+        if (! SesRegions::exists($to)) {
+            throw DomainRefused::regionUnavailable($to);
+        }
+        if ($to === $from) {
+            throw new DomainRefused('same_region', "{$domain->domain} is already in ".SesRegions::label($to).'.');
+        }
+        if ($domain->inbound_enabled) {
+            throw new DomainRefused('inbound_enabled', 'Turn off receiving for this domain before moving it: its MX is regional too.');
+        }
+        if (Domain::where('domain', $domain->domain)->where('region', $to)->where('id', '!=', $domain->id)->exists()) {
+            throw new DomainRefused('region_taken', "Another account already has {$domain->domain} in ".SesRegions::label($to).'.', 409);
+        }
+
+        // 1. The new identity first: if AWS refuses, nothing has changed.
+        $ses = $this->sesFor($to);
+        $identity = $ses->createDomainIdentity($domain->domain);
+
+        $hasMailFrom = $ses->supports(Capability::MAIL_FROM);
+        $suffix = '.'.$domain->domain;
+        $returnPath = $domain->mail_from_domain && str_ends_with($domain->mail_from_domain, $suffix)
+            ? substr($domain->mail_from_domain, 0, -strlen($suffix))
+            : config('services.ses.mail_from_subdomain');
+        $mailFromDomain = $hasMailFrom ? $returnPath.$suffix : null;
+
+        if ($hasMailFrom) {
+            try {
+                $ses->setMailFromDomain($domain->domain, $mailFromDomain);
+            } catch (\Throwable $e) {
+                Log::warning('SES set MAIL FROM failed', ['domain' => $domain->domain, 'error' => $e->getMessage()]);
+            }
+        }
+
+        $notificationsAt = $ses->supports(Capability::NOTIFICATION_TOPICS) ? $this->trySetNotificationTopics($domain->domain, $to) : null;
+        $tenantAt = $ses->supports(Capability::TENANTS) && $owner ? $this->trySetupTenant($owner, $domain->domain, $to) : null;
+
+        // 2. Tear down the old region's per-domain set and identity. Best
+        // effort: a failure leaves an orphan in a region we no longer send
+        // from, never a broken domain.
+        if ($owner) {
+            $this->tracking->teardown($domain, $owner->sesTenantName());
+            try {
+                $this->teardown->remove($domain, $owner->sesTenantName());
+            } catch (\Throwable $e) {
+                Log::warning('Old-region identity teardown failed during move', ['domain' => $domain->domain, 'region' => $from, 'error' => $e->getMessage()]);
+            }
+        }
+
+        // 3. Point the row at the new region, back to pending.
+        $domain->forceFill([
+            'region' => $to,
+            'dkim_tokens' => $identity['tokens'],
+            'dkim_status' => strtolower($identity['status']),
+            'mail_from_domain' => $mailFromDomain,
+            'mail_from_status' => 'pending',
+            'verification_status' => 'pending',
+            'verified_at' => null,
+            'sending_enabled' => false,
+            'last_checked_at' => null,
+            'ses_notifications_at' => $notificationsAt,
+            'ses_tenant_at' => $tenantAt,
+            'ses_config_set' => null,
+            'tracking_status' => $domain->tracking_subdomain ? 'pending' : null,
+        ])->save();
+
+        if ($owner) {
+            $this->tracking->sync($domain, $owner);
+        }
+
+        return $domain->fresh();
     }
 
     /**

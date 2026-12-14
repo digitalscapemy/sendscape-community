@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\Setting;
 
 /**
- * Cloudflare R2 - an OPTIONAL archive for received mail. The ChipConfig
+ * Cloudflare R2 - an OPTIONAL archive for received mail. The GoogleAuthConfig
  * resolution model: superadmin-saved DB settings win, env is the fallback.
  *
  * Received mail lives on S3 by default (the bucket SES writes to; downloads

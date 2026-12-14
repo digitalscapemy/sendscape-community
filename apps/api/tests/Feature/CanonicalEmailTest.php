@@ -96,7 +96,7 @@ class CanonicalEmailTest extends TestCase
             'nickname' => null,
             'email' => 'ali.bakar@gmail.com',
             'avatar' => null,
-        ]));
+        ])->setRaw(['email_verified' => true]));
 
         $response = $this->get('/api/auth/google/callback'.$this->signupState());
 

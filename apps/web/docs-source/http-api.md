@@ -80,7 +80,9 @@ Sandbox and real recipients cannot be mixed in one message (`sandbox_mixed_recip
 
 {{table:API_KEY_PERMISSIONS}}
 
-A key can also be bound to one sending domain when it is created: it may then send only from that domain or its subdomains, and answers `403 key_domain_mismatch` otherwise. A bound key whose domain is deleted stops working - it never becomes wider.
+A key can also be bound to one sending domain when it is created: it may then send only from that domain or its subdomains, and answers `403 key_domain_mismatch` otherwise. It also reads only its own domain's mail (`GET /v1/emails` and received email list just that domain; another domain's email is `404`), and account-wide endpoints answer `403 key_domain_bound`: `POST /v1/events/send`, `/v1/events`, `/v1/automations` and `PUT /v1/account/limit/custom` (plus `/enable`). A bound key whose domain is deleted stops working - it never becomes wider.
+
+The `from` field must be exactly one mailbox: `you@yourdomain.com` or `Name <you@yourdomain.com>`. A list such as `a@x.com,b@y.com` is refused with a `422` field error on `from` (`invalid_from` in other channels). Quote a display name that contains a comma or other punctuation: `"Acme, Inc" <you@yourdomain.com>`.
 
 ## Errors
 

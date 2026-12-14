@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Models\User;
+use App\Services\AutoResume;
 use App\Support\DashboardUrl;
 
 /**
@@ -34,6 +35,25 @@ class AccountResumed extends PlatformMail
             'overview_url' => DashboardUrl::to(),
             'broadcasts_url' => DashboardUrl::to('/broadcasts'),
             'health_url' => DashboardUrl::to('/health'),
+        ] + $this->probationVars();
+    }
+
+    /**
+     * The probation every resume starts (AutoResume) and the chances left
+     * before a suspension. Empty strings when there is no probation.
+     *
+     * @return array<string, string>
+     */
+    protected function probationVars(): array
+    {
+        if (! $this->user->onProbation()) {
+            return ['probation_until' => '', 'probation_daily_limit' => '', 'chances_left' => ''];
+        }
+
+        return [
+            'probation_until' => $this->user->probation_until->format('j M Y'),
+            'probation_daily_limit' => static::num((int) $this->user->probation_daily_limit),
+            'chances_left' => (string) max(0, AutoResume::MAX_STRIKES - AutoResume::strikes($this->user)),
         ];
     }
 }
