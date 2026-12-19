@@ -162,7 +162,7 @@ export default function EmailMetrics() {
                   value: t.accepted + (t.delayed ?? 0),
                   sub: t.delayed > 0 ? `in transit · ${t.delayed.toLocaleString()} delayed` : 'in transit',
                 },
-                { status: 'bounced', image: STAT_ICONS.bounced, label: 'Bounced', value: t.bounced, sub: `${(t.bounce_rate * 100).toFixed(2)}% bounce rate` },
+                { status: 'bounced', image: STAT_ICONS.bounced, label: 'Bounced', value: t.bounced, sub: `${(t.bounce_rate * 100).toFixed(2)}% total · ${(t.hard_bounce_rate * 100).toFixed(2)}% hard · ${(t.soft_bounce_rate * 100).toFixed(2)}% soft` },
                 { status: 'complained', image: STAT_ICONS.complained, label: 'Complaints', value: t.complained, sub: `${(t.complaint_rate * 100).toFixed(2)}% complaint rate` },
                 { status: 'failed', image: STAT_ICONS.failed, label: 'Failed', value: t.failed, sub: 'not sent' },
               ].map(({ status, value, ...tile }) => (
@@ -192,12 +192,15 @@ export default function EmailMetrics() {
             {gate.ready ? (
               <>
                 <div className="space-y-3">
-                  <Gauge label="Bounce rate" value={t.bounce_rate} limit={BOUNCE_LIMIT} />
+                  <Gauge label="Total bounce rate" value={t.bounce_rate} limit={BOUNCE_LIMIT} />
+                  <Gauge label="Hard bounce rate" value={t.hard_bounce_rate} limit={BOUNCE_LIMIT} />
+                  <Gauge label="Soft bounce rate" value={t.soft_bounce_rate} limit={BOUNCE_LIMIT} />
                   <Gauge label="Complaint rate" value={t.complaint_rate} limit={COMPLAINT_LIMIT} />
                 </div>
                 <p className="mt-3 text-xs text-muted">
-                  {t.sent.toLocaleString()} sends in this period. Every bounce counts here; the
-                  account gauges in Overview count hard bounces only.
+                  {t.sent.toLocaleString()} sends in this period: {t.hard_bounced.toLocaleString()} hard
+                  and {t.soft_bounced.toLocaleString()} soft bounces. Hard is what AWS and the account
+                  gauges in Overview measure; soft (full mailbox, expired) does not count against reputation.
                 </p>
               </>
             ) : (

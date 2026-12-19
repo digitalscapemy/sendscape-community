@@ -53,6 +53,16 @@ class EmailMetricsController extends Controller
             ->where('created_at', '>=', $from)
             ->where('created_at', '<', $until);
 
+        // Split the total bounce count into hard (what AWS measures, same
+        // SendLog::hardBounced scope the rules use) and soft (the rest).
+        $sent = (int) $data['totals']['sent'];
+        $hard = min((int) $inWindow()->hardBounced()->count(), (int) $data['totals']['bounced']);
+        $soft = (int) $data['totals']['bounced'] - $hard;
+        $data['totals']['hard_bounced'] = $hard;
+        $data['totals']['soft_bounced'] = $soft;
+        $data['totals']['hard_bounce_rate'] = $sent ? round($hard / $sent, 4) : 0;
+        $data['totals']['soft_bounce_rate'] = $sent ? round($soft / $sent, 4) : 0;
+
         $data['top_users'] = $this->top($inWindow(), 'user_id', fn (array $ids) => User::whereIn('id', $ids)
             ->get(['id', 'name', 'email'])
             ->mapWithKeys(fn ($u) => [$u->id => ['name' => $u->name, 'email' => $u->email]]));
