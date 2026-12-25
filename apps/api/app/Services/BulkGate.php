@@ -78,6 +78,49 @@ class BulkGate
         return $this->gate($stream, max(1, $units));
     }
 
+    /**
+     * A send this gate let go did not leave (its region is full): its place
+     * in the wave comes back, so waiting mail never counts as sent. A wave
+     * marked complete because of it is open again.
+     */
+    public function giveBack(int $streamId, int $units): void
+    {
+        $units = max(1, $units);
+        $undone = SendStream::whereKey($streamId)->where('status', 'staged')->where('sent', '>=', $units)
+            ->decrement('sent', $units);
+        if (! $undone) {
+            return;
+        }
+
+        $stream = SendStream::find($streamId);
+        $bound = $stream ? (StagedSending::boundaries()[$stream->stage] ?? null) : null;
+        if ($bound !== null) {
+            SendStream::whereKey($streamId)->where('stage', $stream->stage)->where('sent', '<', $bound)
+                ->update(['stage_completed_at' => null]);
+        }
+    }
+
+    /**
+     * admit() said go, but the send is parked for its region instead: give
+     * its place back and name its stream, so the replay asks the gate again.
+     *
+     * @return array{stream: int}|null  null = not part of a blast
+     */
+    public function reparked(User $user, string $channel, ?string $subject, int $units, ?Domain $domain = null): ?array
+    {
+        if (! $this->applies($user, $channel, $domain)) {
+            return null;
+        }
+
+        $stream = $this->activeStream($user, self::fingerprint($subject));
+        if (! $stream) {
+            return null;
+        }
+        $this->giveBack($stream->id, $units);
+
+        return ['stream' => $stream->id];
+    }
+
     /** Whether sends of this account through this door are staged at all. */
     public function applies(User $user, string $channel, ?Domain $domain = null): bool
     {

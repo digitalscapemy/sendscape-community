@@ -6,10 +6,11 @@ use App\Services\RegionThrottle;
 use RuntimeException;
 
 /**
- * The region is at its SES limit right now. Never a refusal: thrown only to
- * a caller that asked to yield (SendBroadcastChunk), which leaves the
- * recipient pending and comes back after retryAfter seconds. Nothing is
- * logged for it.
+ * The region is at its SES limit right now. Never a refusal. Leaves SendCore
+ * only for a caller that asked to yield (SendBroadcastChunk), which keeps the
+ * recipient pending and comes back after retryAfter seconds; inside SendCore
+ * it also carries SES's own "daily quota used up" from deliver() to the
+ * caller, which parks the message. No send log row is written for it.
  */
 class RegionBusy extends RuntimeException
 {

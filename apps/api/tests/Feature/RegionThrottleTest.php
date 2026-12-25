@@ -47,6 +47,10 @@ class RegionThrottleTest extends TestCase
 
             public bool $throw = false;
 
+            public ?string $awsError = null;
+
+            public int $attempts = 0;
+
             public function __construct() {}
 
             public function forRegion(?string $region): static
@@ -56,6 +60,10 @@ class RegionThrottleTest extends TestCase
 
             public function sendEmail(string $from, array $to, string $subject, ?string $html, ?string $text, ?string $replyTo = null, ?string $tenantName = null, ?array $headers = null, array $options = []): string
             {
+                $this->attempts++;
+                if ($this->awsError !== null) {
+                    throw new \Aws\Exception\AwsException($this->awsError, new \Aws\Command('SendEmail'), ['code' => 'TooManyRequestsException', 'message' => $this->awsError]);
+                }
                 if ($this->throw) {
                     throw new \RuntimeException('boom');
                 }
@@ -138,6 +146,90 @@ class RegionThrottleTest extends TestCase
         Queue::assertPushed(DeliverDeferredSend::class);
         // Quota is still reserved for the queued message.
         $this->assertSame(2, QuotaCounter::currentDayCount($user));
+    }
+
+    /** @return array<string, array{array<string, int>}> */
+    public static function ourLimits(): array
+    {
+        return ['our count is behind' => [['max_24h_send' => 100]], 'no limit set' => [[]]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('ourLimits')]
+    public function test_ses_daily_quota_error_queues_and_is_delivered_later(array $limits): void
+    {
+        $this->limits($limits);
+        $user = $this->user();
+        $this->ses->awsError = 'Daily message quota exceeded.';
+
+        $first = $this->send($user);
+        $second = $this->send($user, ['to' => ['b@dest.com']]);
+
+        $this->assertSame(['queued', 'queued'], [$first->status, $second->status]);
+        $this->assertNull($first->error);
+        $this->assertSame([], $this->spy->events, 'neither sent nor failed yet');
+        $this->assertSame(1, $this->ses->attempts, 'the second send does not hit SES again');
+        $this->assertSame(2, QuotaCounter::currentDayCount($user), 'quota stays reserved while it waits');
+        $this->assertSame(0, app(RegionThrottle::class)->sentLast24h($this->region));
+
+        // SES is tested again after the hold, and is still full.
+        $this->travel(RegionThrottle::DAILY_FULL_SECONDS + 1)->seconds();
+        $deferred = DeferredSend::where('send_log_id', $first->id)->firstOrFail();
+        $this->assertSame(300, $this->core->deliverDeferred($deferred));
+        $this->assertSame(2, $this->ses->attempts);
+        $this->assertSame('queued', $first->fresh()->status, 'the claim went back');
+
+        // Room again.
+        $this->ses->awsError = null;
+        $this->travel(RegionThrottle::DAILY_FULL_SECONDS + 1)->seconds();
+        $this->assertNull($this->core->deliverDeferred($deferred->fresh()));
+        $this->assertSame('accepted', $first->fresh()->status);
+        $this->assertSame(['email.sent'], $this->spy->events);
+        $this->assertSame(2, QuotaCounter::currentDayCount($user), 'charged once');
+    }
+
+    public function test_ses_daily_quota_error_on_a_broadcast_yields_or_queues(): void
+    {
+        $user = $this->user();
+        $domain = Domain::firstOrFail();
+        $payload = ['from' => 'hello@example.com', 'to' => 'a@dest.com', 'subject' => 'Hi', 'html' => '<p>Hi</p>'];
+        $this->ses->awsError = 'Daily message quota exceeded.';
+
+        try {
+            $this->core->sendBroadcast($user, $domain, $payload, 'broadcast', yieldWhenBusy: true);
+            $this->fail('expected RegionBusy');
+        } catch (RegionBusy $e) {
+            $this->assertSame(RegionThrottle::DAILY, $e->verdict);
+        }
+        $this->assertSame(0, SendLog::count(), 'the recipient stays pending, nothing is logged');
+
+        $this->travel(RegionThrottle::DAILY_FULL_SECONDS + 1)->seconds();
+        $this->assertSame('queued', $this->core->sendBroadcast($user, $domain, $payload, 'automation')->status);
+        $this->assertSame(2, $this->ses->attempts);
+    }
+
+    public function test_other_ses_throttling_errors_still_fail_with_a_refund(): void
+    {
+        $user = $this->user();
+        $this->ses->awsError = 'Maximum sending rate exceeded.';
+
+        try {
+            $this->send($user);
+            $this->fail('expected provider_error');
+        } catch (SendRejected $e) {
+            $this->assertSame('provider_error', $e->reason);
+        }
+        $this->assertSame(0, QuotaCounter::currentDayCount($user));
+        $this->assertNull(app(RegionThrottle::class)->attempt($this->region, 1), 'the region is not held');
+    }
+
+    public function test_quota_text_echoed_from_a_message_does_not_count(): void
+    {
+        $make = fn (string $code, string $message) => new \Aws\Exception\AwsException("{$code}: {$message}", new \Aws\Command('SendEmail'), ['code' => $code, 'message' => $message]);
+
+        $this->assertTrue(SendCore::isDailyQuotaExceeded($make('TooManyRequestsException', 'Daily message quota exceeded.')));
+        $this->assertFalse(SendCore::isDailyQuotaExceeded($make('BadRequestException', 'Daily message quota exceeded.')));
+        $this->assertFalse(SendCore::isDailyQuotaExceeded($make('TooManyRequestsException', "Bad header 'Daily message quota exceeded'")));
+        $this->assertFalse(SendCore::isDailyQuotaExceeded(new \RuntimeException('Daily message quota exceeded.')));
     }
 
     public function test_queued_message_is_delivered_once_there_is_room(): void

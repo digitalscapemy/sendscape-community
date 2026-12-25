@@ -23,7 +23,8 @@ use Illuminate\Support\Facades\Cache;
  * increments): one-second buckets for the rate and hourly buckets summed
  * over the last 24 for the daily window - an approximation of SES's rolling
  * window that is never more than an hour generous. A region with no limits
- * set costs nothing: no counter is touched.
+ * set touches no counter; only SES's own "quota used up" answer
+ * (markDailyFull) holds it back.
  */
 class RegionThrottle
 {
@@ -35,7 +36,21 @@ class RegionThrottle
 
     public const DAILY = 'daily';
 
+    /** How long markDailyFull() holds a region before a send may try SES again. */
+    public const DAILY_FULL_SECONDS = 300;
+
     public function __construct(protected RegionConfig $config) {}
+
+    /**
+     * SES itself said the region's 24-hour quota is used up. Its count wins
+     * over ours, which can run slightly behind (or is off when no limit is
+     * set): every send gets DAILY until this expires, then the next one
+     * tests SES again.
+     */
+    public function markDailyFull(?string $region): void
+    {
+        Cache::put($this->dailyFullKey((string) $region), 1, self::DAILY_FULL_SECONDS);
+    }
 
     /**
      * Reserve $units for one send, waiting up to $waitMs for a per-second
@@ -62,6 +77,10 @@ class RegionThrottle
     /** One non-blocking try. */
     public function attempt(?string $region, int $units, string $class = self::TRANSACTIONAL): ?string
     {
+        if (Cache::has($this->dailyFullKey((string) $region))) {
+            return self::DAILY;
+        }
+
         $limits = $this->limitsFor($region, $class);
 
         if ($limits['rate'] === null && $limits['daily'] === null) {
@@ -148,6 +167,11 @@ class RegionThrottle
         }
 
         return ['rate' => $rate, 'daily' => $daily];
+    }
+
+    protected function dailyFullKey(string $region): string
+    {
+        return "throttle:full:{$region}";
     }
 
     protected function secondKey(string $region, int $at): string

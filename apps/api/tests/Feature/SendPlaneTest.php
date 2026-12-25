@@ -182,6 +182,47 @@ class SendPlaneTest extends TestCase
         $this->assertSame(1, $broadcast->failed_count);
     }
 
+    public function test_a_used_up_daily_quota_puts_the_recipient_back_and_sends_it_later(): void
+    {
+        $broadcast = $this->sendingBroadcast(2);
+        $this->runChunk($broadcast);
+        [$first, $second] = SendLog::where('channel', 'broadcast')->orderBy('id')->pluck('id')->all();
+        $core = app(SendCore::class);
+        $full = ['send_log_id' => $first, 'status' => 'failed', 'error_code' => 'daily_quota'];
+
+        $this->assertSame('requeued', $core->applyPlaneResult($full));
+        $this->assertNull($core->applyPlaneResult($full), 'a duplicate result is a no-op');
+        $core->applyPlaneResult(['send_log_id' => $second, 'status' => 'accepted', 'message_id' => 'm-2']);
+
+        $this->assertSame(1, $broadcast->recipients()->where('status', 'pending')->whereNull('send_log_id')->count());
+        $this->assertNull(SendLog::find($first), 'no failed row for the customer');
+
+        // Region held: nothing more is handed over, nothing fails.
+        $this->runChunk($broadcast);
+        $this->assertCount(2, $this->enqueued());
+        $this->assertSame('sending', $broadcast->fresh()->status);
+
+        $this->travel(\App\Services\RegionThrottle::DAILY_FULL_SECONDS + 1)->seconds();
+        $this->runChunk($broadcast);
+        $this->assertCount(3, $this->enqueued());
+        $new = SendLog::where('status', 'queued')->sole();
+        $this->assertNotSame($first, $new->id, 'a new id: the old one is burnt in the sender\'s claims');
+        $core->applyPlaneResult(['send_log_id' => $new->id, 'status' => 'accepted', 'message_id' => 'm-3']);
+        $this->runChunk($broadcast);
+        $this->assertSame(['sent', 2, 0], [$broadcast->fresh()->status, $broadcast->fresh()->sent_count, $broadcast->fresh()->failed_count]);
+    }
+
+    public function test_a_used_up_daily_quota_after_the_broadcast_ended_skips_the_recipient(): void
+    {
+        $broadcast = $this->sendingBroadcast(1);
+        $this->runChunk($broadcast);
+        $broadcast->forceFill(['status' => 'failed'])->save();
+
+        app(SendCore::class)->applyPlaneResult(['send_log_id' => SendLog::sole()->id, 'status' => 'failed', 'error_code' => 'daily_quota']);
+
+        $this->assertSame('skipped', $broadcast->recipients()->sole()->status);
+    }
+
     public function test_a_message_sqs_did_not_take_is_never_counted_as_sent(): void
     {
         $broadcast = $this->sendingBroadcast(2);

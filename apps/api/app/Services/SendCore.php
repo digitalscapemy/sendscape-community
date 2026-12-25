@@ -25,6 +25,7 @@ use App\Support\DeliverabilityInsights;
 use App\Support\SesRegions;
 use Aws\Exception\AwsException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -313,13 +314,22 @@ class SendCore
         //     room. Never a refusal - the owner's rule.
         $busy = $this->acquireSlot($user, $domain->region, count($recipients), RegionThrottle::TRANSACTIONAL, self::THROTTLE_WAIT_MS);
         if ($busy !== null) {
-            $log = $this->defer($user, $domain, $from, $recipients, $payload, $channel, $call, RegionThrottle::TRANSACTIONAL, true, $busy);
+            $bulk = app(BulkGate::class)->reparked($user, $channel, BulkGate::subjectOf($payload), count($recipients), $domain);
+            $log = $this->defer($user, $domain, $from, $recipients, $payload, $channel, $call, RegionThrottle::TRANSACTIONAL, true, $busy, $bulk);
             app(QuotaAlerts::class)->afterSend($user);
 
             return $log;
         }
 
-        $messageId = $this->deliver($user, $domain, $call, $from, $recipients, $payload, $channel, true, null);
+        try {
+            $messageId = $this->deliver($user, $domain, $call, $from, $recipients, $payload, $channel, true, null);
+        } catch (RegionBusy $e) {
+            $bulk = app(BulkGate::class)->reparked($user, $channel, BulkGate::subjectOf($payload), count($recipients), $domain);
+            $log = $this->defer($user, $domain, $from, $recipients, $payload, $channel, $call, RegionThrottle::TRANSACTIONAL, true, $e->verdict, $bulk);
+            app(QuotaAlerts::class)->afterSend($user);
+
+            return $log;
+        }
 
         // 6. Log.
         $log = $this->logSend($user, $domain, $messageId, $from, $recipients, $payload, $channel, 'accepted');
@@ -386,7 +396,11 @@ class SendCore
      *
      * @param  array<string, mixed>  $call  From send()/sendBroadcast(); see performCall().
      *
+     * Except SES's 24-hour quota: nothing is wrong with the message, so
+     * nothing is recorded or refunded and the caller parks it (RegionBusy).
+     *
      * @throws SendRejected
+     * @throws RegionBusy
      */
     protected function deliver(User $user, Domain $domain, array $call, string $from, array $recipients, array $payload, string $channel, bool $quotaReserved, ?SendLog $queued): string
     {
@@ -401,6 +415,14 @@ class SendCore
         try {
             return $this->sendWithConfigSet($domain, $setOptions, fn (array $set) => $this->performCall($ses, $call, $tenantName, $set));
         } catch (\Throwable $e) {
+            if (self::isDailyQuotaExceeded($e)) {
+                $this->throttle()->release($domain->region, count($recipients));
+                app(SendPacing::class)->release($user, count($recipients));
+                $this->holdRegion($domain->region);
+
+                throw new RegionBusy((string) $domain->region, RegionThrottle::DAILY);
+            }
+
             // The reservation was taken before the send; hand it back so a
             // provider failure doesn't permanently consume the customer's quota.
             if ($quotaReserved) {
@@ -473,7 +495,7 @@ class SendCore
      *
      * @param  array<string, mixed>  $call
      */
-    /** @param  array{stream: int, delay: int}|null  $bulk  BulkGate's decision, when it parked the send */
+    /** @param  array{stream: int, delay?: int}|null  $bulk  The blast this send belongs to: BulkGate parked it, or let it go before its region turned out full */
     protected function defer(User $user, Domain $domain, string $from, array $recipients, array $payload, string $channel, array $call, string $class, bool $quotaReserved, string $verdict, ?array $bulk = null): SendLog
     {
         $log = $this->logSend($user, $domain, null, $from, $recipients, $payload, $channel, 'queued');
@@ -577,6 +599,7 @@ class SendCore
         // while this waited means it is paced like any other send.
         $verdict = $this->acquireSlot($user, $domain->region, $deferred->units, $deferred->class, $waitMs, pace: $domain->fast_lane_at === null);
         if ($verdict !== null) {
+            $this->giveBackWave($deferred, $data);
             $deferred->increment('attempts');
 
             return RegionThrottle::retryAfter($verdict);
@@ -606,8 +629,17 @@ class SendCore
             $deferred->delete();
 
             return null;
+        } catch (RegionBusy $e) {
+            // SES refused it for the region's quota: not sent, so the claim
+            // goes back and it keeps waiting.
+            SendLog::whereKey($log->id)->where('status', 'sending')
+                ->update(['status' => 'queued', 'updated_at' => now()]);
+            $this->giveBackWave($deferred, $data);
+            $deferred->increment('attempts');
+
+            return $e->retryAfter();
         } catch (\Throwable $e) {
-            // deliver() turns every provider error into SendRejected, so
+            // deliver() turns every other provider error into SendRejected, so
             // anything else was thrown before the provider was called
             // (tenant / configuration-set lookup): hand the claim back so the
             // job's normal retry sends it, instead of failing it as interrupted.
@@ -621,6 +653,14 @@ class SendCore
         $deferred->delete();
 
         return null;
+    }
+
+    /** A parked bulk send passed its wave but found its region full. */
+    protected function giveBackWave(DeferredSend $deferred, array $data): void
+    {
+        if (! empty($data['bulk_stream'])) {
+            app(BulkGate::class)->giveBack((int) $data['bulk_stream'], $deferred->units);
+        }
     }
 
     /** Waited DEFER_MAX_HOURS without room: fail it honestly, refund the quota. */
@@ -839,6 +879,19 @@ class SendCore
         }
     }
 
+    /**
+     * SES refused because the region's 24-hour quota is used up. The same
+     * error code also covers the per-second rate, so the message decides.
+     * Only SES's own code + parsed message count: the full exception text can
+     * echo what a customer sent, and this holds the region for everyone.
+     */
+    public static function isDailyQuotaExceeded(\Throwable $e): bool
+    {
+        return $e instanceof AwsException
+            && $e->getAwsErrorCode() === 'TooManyRequestsException'
+            && preg_match('/^daily message quota exceeded\b/i', trim((string) $e->getAwsErrorMessage())) === 1;
+    }
+
     /** An SES refusal that is ABOUT the configuration set / tracking override, not the message. */
     public static function refusedConfigurationSet(AwsException $e): bool
     {
@@ -930,7 +983,15 @@ class SendCore
         }
 
         // Nothing reserved against the transactional quota on this path.
-        $messageId = $this->deliver($user, $domain, $call, $from, $recipients, $payload, $channel, false, null);
+        try {
+            $messageId = $this->deliver($user, $domain, $call, $from, $recipients, $payload, $channel, false, null);
+        } catch (RegionBusy $e) {
+            if ($yieldWhenBusy) {
+                throw $e;
+            }
+
+            return $this->defer($user, $domain, $from, $recipients, $payload, $channel, $call, RegionThrottle::BULK, false, $e->verdict);
+        }
 
         return $this->logSend($user, $domain, $messageId, $from, $recipients, $payload, $channel, 'accepted');
     }
@@ -1071,6 +1132,64 @@ class SendCore
         }
     }
 
+    /** SES says the region's 24-hour quota is used up: stop trying it for a while, tell the operator hourly. */
+    protected function holdRegion(?string $region): void
+    {
+        $this->throttle()->markDailyFull($region);
+        if (Cache::add("ses:daily-quota-alerted:{$region}", 1, 3600)) {
+            Log::error('SES 24-hour quota used up; sends are being queued', ['region' => $region]);
+        }
+    }
+
+    /**
+     * The send plane found the region's 24-hour quota used up: the message
+     * never left, so it is as if it was never handed over - the log row goes,
+     * the recipient is pending again and the broadcast's chain sends it once
+     * there is room. A broadcast that ended meanwhile skips it.
+     *
+     * @return 'requeued'|null  null = already applied / unknown row
+     */
+    protected function requeuePlaneMessage(int $id): ?string
+    {
+        $log = SendLog::with(['user', 'domain'])->find($id);
+        if (! $log || $log->channel !== 'broadcast') {
+            return null;
+        }
+
+        $won = DB::transaction(function () use ($id) {
+            $recipient = BroadcastRecipient::with('broadcast')->where('send_log_id', $id)->lockForUpdate()->first();
+            if (SendLog::whereKey($id)->where('status', 'queued')->delete() === 0) {
+                return false;
+            }
+            if ($recipient) {
+                $live = in_array($recipient->broadcast?->status, ['sending', 'paused'], true);
+                $recipient->forceFill([
+                    'status' => $live ? 'pending' : 'skipped',
+                    'error' => $live ? null : 'sending_stopped',
+                    'send_log_id' => null,
+                ])->save();
+            }
+
+            return true;
+        });
+        if (! $won) {
+            return null;
+        }
+
+        $this->throttle()->release($log->domain?->region, 1);
+        if ($log->domain) {
+            $this->holdRegion($log->domain->region);
+        }
+        if ($log->user) {
+            app(SendPacing::class)->release($log->user, 1);
+            if (app(QuotaPolicy::class)->marketingSendCap($log->user) !== null) {
+                QuotaCounter::releaseMarketingFor($log->user, QuotaCounter::marketingMonthKey($log->created_at));
+            }
+        }
+
+        return 'requeued';
+    }
+
     /**
      * One Lambda result (infra/send-plane core.mjs result()) applied to its
      * `queued` row - exactly once: the status guard makes a replayed or
@@ -1079,13 +1198,17 @@ class SendCore
      * goes through the same tenant check as deliver().
      *
      * @param  array<string, mixed>  $result
-     * @return 'accepted'|'failed'|null  null = already applied / unknown row
+     * @return 'accepted'|'failed'|'requeued'|null  null = already applied / unknown row
      */
     public function applyPlaneResult(array $result): ?string
     {
         $id = (int) ($result['send_log_id'] ?? 0);
         $status = ($result['status'] ?? null) === 'accepted' ? 'accepted' : 'failed';
         $code = (string) ($result['error_code'] ?? '');
+
+        if ($status === 'failed' && $code === 'daily_quota') {
+            return $this->requeuePlaneMessage($id);
+        }
 
         $error = match (true) {
             $status === 'accepted' => null,

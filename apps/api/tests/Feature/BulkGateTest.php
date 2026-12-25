@@ -59,10 +59,15 @@ class BulkGateTest extends TestCase
         {
             public int $calls = 0;
 
+            public bool $quotaFull = false;
+
             public function __construct() {}
 
             public function sendEmail(string $from, array $to, string $subject, ?string $html, ?string $text, ?string $replyTo = null, ?string $tenantName = null, ?array $headers = null, array $options = []): string
             {
+                if ($this->quotaFull) {
+                    throw new \Aws\Exception\AwsException('SES', new \Aws\Command('SendEmail'), ['code' => 'TooManyRequestsException', 'message' => 'Daily message quota exceeded.']);
+                }
                 $this->calls++;
 
                 return 'fake-'.$this->calls;
@@ -157,6 +162,43 @@ class BulkGateTest extends TestCase
         $this->assertSame(7, $this->ses->calls);
         $this->assertSame(0, DeferredSend::count());
         $this->assertSame(0, SendLog::where('user_id', $this->user->id)->where('status', 'queued')->count());
+    }
+
+    public function test_a_full_region_does_not_use_up_the_waves(): void
+    {
+        $this->blast(7);
+        $this->settleAll();
+        $this->travel(3)->minutes();
+        $this->ses->quotaFull = true;
+
+        // The first is refused by SES, the rest by the region hold; every
+        // round would otherwise count three more as sent.
+        for ($round = 0; $round < 4; $round++) {
+            $this->assertSame([300, 300, 300], $this->deliverQueued());
+            $this->assertSame(4, SendStream::sole()->sent);
+            $this->travel(6)->minutes();
+        }
+        $this->assertSame(1, SendStream::sole()->stage);
+
+        // A new send of the blast, let go by the gate, stays tied to it.
+        $this->assertSame(['queued'], $this->blast(1, offset: 7));
+        $this->assertSame(4, SendStream::sole()->sent);
+        $this->assertSame(SendStream::sole()->id, DeferredSend::latest('id')->first()->payload['bulk_stream']);
+
+        $this->ses->quotaFull = false;
+        $this->travel(6)->minutes();
+        $this->assertSame([null, null, null, null], $this->deliverQueued());
+        $this->assertSame([8, 8], [$this->ses->calls, SendStream::sole()->sent]);
+    }
+
+    public function test_giving_back_reopens_a_wave_marked_complete(): void
+    {
+        $stream = SendStream::create(['user_id' => $this->user->id, 'status' => 'staged', 'stage' => 1, 'sent' => 8, 'stage_completed_at' => now(), 'started_at' => now(), 'last_seen_at' => now()]);
+
+        app(BulkGate::class)->giveBack($stream->id, 1);
+
+        $this->assertSame(7, $stream->fresh()->sent);
+        $this->assertNull($stream->fresh()->stage_completed_at);
     }
 
     public function test_a_dirty_wave_holds_the_stream_and_opens_a_review(): void
